@@ -77,10 +77,14 @@ async def get_session(engine: AsyncEngine | None = None) -> AsyncIterator[AsyncS
 
 
 def baseline(conn: Connection) -> None:
-    revision = "eeff289561f1"
+    revision = "b3c08d532a11"
     ctx = MigrationContext.configure(conn)
     current = ctx.get_current_revision()
     if current == revision:
+        return
+    if current == "eeff289561f1":
+        Base.metadata.tables["profile_options"].create(conn, checkfirst=True)
+        conn.exec_driver_sql("UPDATE alembic_version SET version_num='b3c08d532a11'")
         return
     if current:
         raise RuntimeError("Unsupported database revision. Back up the profile before migrating.")
@@ -91,7 +95,7 @@ def baseline(conn: Connection) -> None:
     conn.exec_driver_sql(
         "CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) PRIMARY KEY)"
     )
-    conn.exec_driver_sql("INSERT INTO alembic_version VALUES ('eeff289561f1')")
+    conn.exec_driver_sql("INSERT INTO alembic_version VALUES ('b3c08d532a11')")
 
 
 async def init_db(engine: AsyncEngine | None = None) -> None:

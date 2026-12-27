@@ -367,3 +367,9 @@ class MCPToolExecution(Base):
     success: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     duration_ms: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     executed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProfileOption(Base):
+    __tablename__ = "profile_options"
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON, nullable=False)

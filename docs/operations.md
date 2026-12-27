@@ -6,7 +6,7 @@ From a source checkout, prefix CLI commands with `uv run --frozen`.
 
 `wakequill watch` runs in the foreground. It polls every minute until stopped. Keep it running for routine checks and one-time demo windows. A sleeping computer misses checks. Use `get_scheduler_status` to inspect the recent heartbeat and last run. Processes sharing a profile use a local worker lock. Use a local disk.
 
-The default limit is 20 registered endpoints and 1,000 worker cycles per UTC month. Platform minimum intervals and a 24-hour rate-limit backoff apply to routine checks. Manual health checks consume the same cycle budget. Separate TLS, link and browser diagnostics do not update stored health.
+The default limit is 50 approved, non-retired endpoints (adjustable from 1 to 250 with set_endpoint_limit) and 1,000 worker cycles per UTC month. Platform minimum intervals and a 24-hour rate-limit backoff apply to routine checks. Manual health checks consume the same cycle budget. Separate TLS, link and browser diagnostics do not update stored health.
 
 Add `--notify` to the watcher or one-time command to request alerts. Telegram is the initial channel. Set credentials locally and use `configure_notification_channel` to select email or a webhook and disable unwanted channels. Explicit test notifications can send a message independently. Inspect `get_alert_history` after configuring delivery.
 

@@ -120,6 +120,21 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
 
             await context.route("**/*", guard)
             page = await context.new_page()
+            failures = {"page_errors": 0, "api_errors": 0}
+
+            def page_error(_):
+                failures["page_errors"] += 1
+
+            def api_error(request):
+                if (
+                    request.resource_type in {"xhr", "fetch"}
+                    and urlparse(request.url).hostname == urlparse(url).hostname
+                ):
+                    failures["api_errors"] += 1
+
+            page.on("pageerror", page_error)
+            page.on("requestfailed", api_error)
+            page.on("response", lambda r: api_error(r.request) if r.status >= 500 else None)
             page.on(
                 "console",
                 lambda msg: (
@@ -191,6 +206,7 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
     return {
         "url": url,
         "scenario_name": scenario_name,
+        **failures,
         "rendered_ok": rendered_ok,
         "sleep_screen_detected": sleep_detected,
         "wake_clicked": wake_clicked,

@@ -1,5 +1,13 @@
 # Changes
 
+## 0.3.0
+
+- Install the MCP server and skill together in Claude Code with `setup --claude`.
+- Separate README mentions from repository evidence, clean Markdown links and suggest frontend/backend pairs.
+- Preview bulk registration, fix earlier imports and exclude retired URLs from future discovery.
+- Check selected projects, verify visible text and flag page errors or failed same-host API requests.
+- Export stored checks as Markdown, CSV or JSON. The default endpoint limit is now 50.
+
 ## 0.2.0
 
 - Discover deployments from GitHub and five hosting platforms with the new discover_deployments tool or the discover CLI command.

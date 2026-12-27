@@ -4,6 +4,12 @@ Each tool is available over stdio and authenticated loopback HTTP.
 
 | Tool | Purpose |
 | --- | --- |
+| `bulk_register_projects` | Preview a batch of slug and URL pairs. Confirm to apply it atomically. |
+| `manage_registry` | Inspect, repair, move, pause, resume, retire, restore or discard pending URLs. |
+| `set_endpoint_limit` | Preview and confirm the profile limit. Paused approvals count toward it. |
+| `check_selected_projects` | Visit all active links in selected projects once after confirmation. |
+| `verify_page_content` | Check for visible text at an approved URL in Chromium. |
+| `export_audit` | Write markdown, csv or json in the profile reports folder without network requests. |
 | `list_projects` | List all registered projects and their deployment endpoints. |
 | `get_project` | Get detailed status, endpoints, and recent checks for a project by slug. |
 | `register_project` | Register a new deployment URL (requires confirm=True). |

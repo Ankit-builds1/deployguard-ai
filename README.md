@@ -1,7 +1,7 @@
 <h1 align="center">✦&nbsp; WakeQuill</h1>
 
 <p align="center"><strong>Deployment health checks for MCP clients</strong><br>
-48 tools &nbsp;·&nbsp; 4 resources &nbsp;·&nbsp; 1 companion skill &nbsp;·&nbsp; Python 3.12</p>
+54 tools &nbsp;·&nbsp; 4 resources &nbsp;·&nbsp; 1 companion skill &nbsp;·&nbsp; Python 3.12</p>
 
 <p align="center">
 <a href="https://pypi.org/project/wakequill/">PyPI</a> &nbsp; / &nbsp;
@@ -17,36 +17,48 @@
 
 > **“Is my demo ready?”** Check the site, verify that the page renders and tell me which step failed. Ask before waking a sleeping app.
 
-WakeQuill lets your assistant check public deployments from your own computer. It records observations in SQLite, runs browser checks in Chromium and keeps a history of incidents and recovery attempts. You can start with one https://github.com/Ankit-builds1/wakequill. No hosted server, cloud database or AI key is required.
+WakeQuill lets your assistant check public deployments from your own computer. It records observations in SQLite, runs browser checks in Chromium and keeps a history of incidents and recovery attempts. Start with one public HTTPS link. No hosted server, cloud database or AI key is required.
 
 ## Quick start
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/). Run these commands from any directory. `uvx` fetches [WakeQuill from PyPI](https://pypi.org/project/wakequill/) and manages the Python environment for you.
 
-**1. Prepare the browser and check your profile**
+### Claude Code
+
+With the Claude Code CLI on your PATH, run this once.
 
 ```sh
-uvx --python 3.12 wakequill install-browser
-uvx --python 3.12 wakequill status
+uvx --python 3.12 wakequill@0.3.0 setup --claude
 ```
 
-A new profile shows zero cycles. On Linux, Chromium may also require system libraries.
+Setup creates your local profile, downloads Chromium, installs the skill in `~/.claude/skills/wakequill` and registers a user-level MCP server. Restart Claude Code and check `/mcp`. A fresh profile has no projects. Replace the example below with a public URL you control.
 
-**2. Start the MCP server**
+> Add https://demo.example.org as demo. Show me the registration preview first. After I approve it, check the page once and verify that “Welcome” is visible. Skip recovery.
+
+### Claude Desktop, Codex and other clients
 
 ```sh
-uvx --python 3.12 wakequill serve-mcp
+uvx --python 3.12 wakequill@0.3.0 setup
 ```
 
-The server waits for an MCP client over standard input and output. For everyday use, let your client start it with the [configuration below](#connect-your-mcp-client). You can close the manually started process with Ctrl+C.
+This installs the skill in `~/.agents/skills/wakequill` and prints the MCP configuration. Merge it into your [client settings](#connect-your-mcp-client). Clients that do not load local skills can use the MCP tools directly. Use `--skip-browser` if Chromium is already installed for this Playwright version. Linux may require additional browser libraries.
 
-**3. Add the optional skill**
+### Upgrade from 0.2
+
+Back up your profile and stop any running worker. For an existing unpinned uvx entry, run `uvx --refresh-package wakequill --python 3.12 wakequill status` and restart the client. Change pinned entries to `wakequill@0.3.0`. The profile upgrades on first use. Setup preserves existing skills. To refresh the Claude Code skill, move the old wakequill folder outside the skills directory, then run `uvx --python 3.12 wakequill@0.3.0 install-skill ~/.claude/skills`.
+
+### Audit a portfolio
+
+> Discover my GitHub deployments for USERNAME. Show README mentions separately from repository evidence. Preview the URLs and remaining slots. Wait for approval before registering or visiting anything. Check only my selected projects, skip recovery and export a Markdown report.
+
+The same URL can appear in several repositories. Deployment and Pages records take precedence over hosting integrations and homepage fields. Ties stay unresolved. Frontend and backend suggestions are hints for review. Use `manage_registry` to inspect older records, repair Markdown suffixes, move links or retire obsolete deployments. Restoring a retired endpoint leaves it paused.
 
 ```sh
-uvx --python 3.12 wakequill install-skill
+uvx --python 3.12 wakequill registry
+uvx --python 3.12 wakequill report --format csv
 ```
 
-Restart your assistant, then ask it to list WakeQuill projects. An empty list confirms the client can talk to a fresh profile. The skill helps the assistant choose tools, interpret evidence and ask before taking a live recovery action.
+Reports use saved observations and flag checks older than 12 hours. Keep exports private if they contain internal project names or links. A visit can wake a sleeping app even when recovery is off.
 
 <details>
 <summary><strong>Prefer a persistent installation?</strong></summary>
@@ -118,7 +130,7 @@ Restart the client and try **$wakequill list my apps and explain the latest chec
 
 ## Upgrading from DeployGuard AI
 
-WakeQuill preserves the existing `~/.deployguard` profile, `DEPLOYGUARD_*` settings and legacy command aliases. Replace the previous client entry to avoid starting two copies. The package exposes 48 tools, four resources and one demo prompt.
+WakeQuill preserves the existing `~/.deployguard` profile, `DEPLOYGUARD_*` settings and legacy command aliases. Replace the previous client entry to avoid starting two copies. The package exposes 54 tools, four resources and one demo prompt.
 
 ## How a check works
 
@@ -146,7 +158,7 @@ flowchart LR
 
 ## Discover your deployments
 
-WakeQuill 0.2 adds account discovery directly to the MCP server and CLI. No other MCP server is required. For an existing uvx setup, refresh the tool with `uvx --refresh-package wakequill --python 3.12 wakequill status` and restart the client. For a persistent installation, run `uv tool upgrade wakequill`.
+WakeQuill includes account discovery directly to the MCP server and CLI. No other MCP server is required. For an existing uvx setup, refresh the tool with `uvx --refresh-package wakequill --python 3.12 wakequill status` and restart the client. For a persistent installation, run `uv tool upgrade wakequill`.
 
 > $wakequill Find my deployments on GitHub, Render and Vercel. Include private repositories I have granted access to. Group duplicates and show the source of each URL. Ask me which links to register, then check those projects once without recovery.
 
@@ -177,7 +189,7 @@ For private GitHub and selected hosting accounts, choose the providers you confi
 uvx --python 3.12 wakequill discover --include-private --providers github,vercel,render,netlify,cloudflare,huggingface --output review.json
 ```
 
-Review the JSON before import. Remove third-party links, obsolete sites and previews. A README mention alone does not establish ownership. Registration accepts up to 20 endpoints per profile by default. Use the slug of a selected project for a single check, or omit `--slug` to check all enabled projects.
+Review the JSON before import. Run `uvx --python 3.12 wakequill import-links review.json --preview` with your filename to check capacity. Remove third-party links, obsolete sites and previews. A README mention alone does not establish ownership. Registration accepts up to 50 endpoints per profile by default. Use the slug of a selected project for a single check, or omit `--slug` to check all enabled projects.
 
 ```sh
 uvx --python 3.12 wakequill import-links review.json --confirm
@@ -227,7 +239,7 @@ Run `wakequill watch` in a separate terminal to execute saved schedules. Keep th
 | --- | --- |
 | Transport | Local stdio. Optional HTTP requires a loopback address and bearer token. |
 | Profile | `~/.deployguard`. Set an absolute `DEPLOYGUARD_HOME` for a separate profile. |
-| Limits | 20 endpoints and 1,000 worker cycles per UTC month. |
+| Limits | 50 endpoints and 1,000 worker cycles per UTC month. |
 | Recovery | Dry run. A normal page visit can still wake some services. |
 | Notifications | Opt in with `--notify` after configuring a channel. |
 | Diagnosis | Local rules. External AI providers are optional. |

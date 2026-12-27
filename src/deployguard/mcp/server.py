@@ -200,6 +200,8 @@ async def register_project(
         saved = await register(
             [dict(slug=slug, name=name, url=url, platform=platform, github_repo=github_repo)]
         )
+        if not saved["items"]:
+            return {"status": "skipped", **saved["skipped"][0]}
         return {"status": "registered", **saved["items"][0]}
     except ValueError as exc:
         return {"status": "rejected", "error": str(exc)}
@@ -762,12 +764,17 @@ async def list_user_journeys() -> list[dict[str, Any]]:
 @mcp.tool(annotations=WRITES)
 async def run_user_journey(name: str) -> dict[str, Any]:
     """Run one read-only journey in Chromium now and store its result."""
-    from deployguard.browser.journeys import load_journeys, run_journey
+    from deployguard.browser.journeys import load_journeys
 
     await _ensure_ready()
     journey = next((j for j in load_journeys() if j.name == name), None)
     if not journey:
         return {"error": "Unknown journey"}
+    return await _journey(journey)
+
+
+async def _journey(journey) -> dict[str, Any]:
+    from deployguard.browser.journeys import run_journey
     from deployguard.scheduler.lease import cycle
 
     async with cycle("journey") as report:
@@ -984,6 +991,85 @@ def interview_readiness_prompt(interview_time: str) -> str:
         f"Check all registered deployments, identify any SLEEPING or DOWN apps, "
         f"and schedule a permitted demo readiness window for {interview_time} (UTC)."
     )
+
+
+@mcp.tool(annotations=WRITES)
+async def bulk_register_projects(items: list[dict], confirm: bool = False) -> dict:
+    """Preview or approve reviewed deployments with slug, url and optional name and github_repo.
+    Never visit links."""
+    from deployguard.registry import register
+
+    await _ensure_ready()
+    return await register(items, preview=not confirm)
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))
+async def manage_registry(
+    action: str = "inspect",
+    urls: list[str] | None = None,
+    confirm: bool = False,
+    slug: str | None = None,
+    repo: str | None = None,
+) -> dict:
+    """Inspect, pause, resume, retire, restore (paused), repair Markdown,
+    discard_pending or move exact URLs to slug and optional owner/repo.
+    Preview before confirming."""
+    from deployguard.management import manage
+
+    await _ensure_ready()
+    return await manage(action, urls, confirm, repo=repo, slug=slug)
+
+
+@mcp.tool(annotations=WRITES)
+async def set_endpoint_limit(limit: int, confirm: bool = False) -> dict:
+    """Preview or persist this profile's approved endpoint limit (1–250)."""
+    from deployguard.management import manage
+
+    await _ensure_ready()
+    return await manage("limit", confirm=confirm, limit=limit)
+
+
+@mcp.tool(annotations=WRITES)
+async def check_selected_projects(slugs: list[str], confirm: bool = False) -> dict:
+    """Check enabled endpoints in selected approved projects once.
+    Visits may wake apps. No recovery."""
+    if not slugs or not all(s.strip() for s in slugs):
+        raise ValueError("Select project slugs")
+    if not confirm:
+        return {"status": "preview", "slugs": slugs, "warning": "Visits may wake apps"}
+    await _ensure_ready()
+    return await _checks(set(slugs))
+
+
+@mcp.tool(annotations=WRITES)
+async def verify_page_content(
+    slug: str, url: str, expected_text: str, confirm: bool = False
+) -> dict:
+    """Check visible text on an approved active URL in Chromium. Visits can wake apps."""
+    from deployguard.browser.journeys import Journey, Step
+
+    if not expected_text.strip() or len(expected_text) > 300:
+        raise ValueError("Provide up to 300 characters of visible text")
+    if not confirm:
+        return {"status": "preview", "url": url, "warning": "Visit may wake app"}
+    await _ensure_ready()
+    return await _journey(
+        Journey(
+            name="verify-content",
+            project=slug,
+            url=url,
+            steps=[Step(open=url), Step(see=expected_text)],
+        )
+    )
+
+
+@mcp.tool(annotations=WRITES)
+async def export_audit(format: str = "markdown") -> dict:
+    """Save local markdown, csv or json from recorded checks without visiting sites."""
+    from deployguard.audit import export
+
+    await _ensure_ready()
+    return await export(format)
 
 
 def http_auth(host: str, token: str | None) -> StaticTokenVerifier:

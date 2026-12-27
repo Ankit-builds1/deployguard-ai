@@ -85,7 +85,7 @@ async def check_database(session: AsyncSession, root: Path) -> list[dict[str, st
         )
     )
 
-    revisions = {"eeff289561f1"}
+    revisions = {"b3c08d532a11"}
     connection = await session.connection()
     tracked = await connection.run_sync(lambda c: inspect(c).has_table("alembic_version"))
     current = (

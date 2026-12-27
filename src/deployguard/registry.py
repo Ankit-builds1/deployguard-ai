@@ -92,22 +92,52 @@ def normalize(url: str) -> tuple[str, str]:
     return url, platform
 
 
-async def register(items: list[dict]) -> dict:
+async def options(session) -> dict:
+    from deployguard.database.models import ProfileOption
+
+    row = await session.get(ProfileOption, "registry")
+    return {"limit": get_settings().max_endpoints, "retired": [], **(row.value if row else {})}
+
+
+async def register(items: list[dict], *, preview=False) -> dict:
     """Validate and apply a confirmed batch in one transaction."""
     if not items:
         raise ValueError("Provide at least one deployment")
     with profile_lock():
         async with get_session() as session:
+            cfg = await options(session)
             saved = []
+            seen: dict[str, str] = {}
+            skipped = []
+            if len(items) > 500:
+                raise ValueError("Split imports into batches of 500 or fewer")
+
             for item in items:
+                if not isinstance(item, dict) or not all(
+                    isinstance(item.get(k), str) for k in ("slug", "url")
+                ):
+                    raise ValueError("Each entry requires a slug and URL")
                 slug = item["slug"]
                 name = item.get("name") or slug
-                if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", slug) or len(name) > 200:
+                if (
+                    not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", slug)
+                    or not isinstance(name, str)
+                    or len(name) > 200
+                ):
                     raise ValueError(
                         "Use a short lowercase slug containing letters, digits and dashes"
                     )
                 url, platform = normalize(item["url"])
-                repo = item.get("github_repo")
+                if url in cfg["retired"]:
+                    skipped.append({"url": url, "reason": "retired"})
+                    continue
+                if url in seen:
+                    if seen[url] != slug:
+                        raise ValueError("Conflicting slugs for the same URL")
+                    skipped.append({"url": url, "reason": "duplicate"})
+                    continue
+                seen[url] = slug
+                repo = item.get("github_repo", item.get("repo"))
                 if repo and not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
                     raise ValueError("Use owner/repository")
                 if item.get("platform") not in (None, "generic", "auto", platform):
@@ -133,6 +163,14 @@ async def register(items: list[dict]) -> dict:
                 )
                 if ep and ep.project_id != proj.id:
                     raise ValueError("Link already registered under another project")
+                if ep and ep.approved:
+                    skipped.append(
+                        {
+                            "url": url,
+                            "reason": "existing" if ep.enabled and proj.enabled else "paused",
+                        }
+                    )
+                    continue
                 if not ep:
                     ep = DeploymentEndpoint(project_id=proj.id, url=url, platform=platform)
                     session.add(ep)
@@ -144,10 +182,19 @@ async def register(items: list[dict]) -> dict:
             count = await session.scalar(
                 select(func.count())
                 .select_from(DeploymentEndpoint)
-                .where(DeploymentEndpoint.approved)
+                .where(DeploymentEndpoint.approved, DeploymentEndpoint.url.not_in(cfg["retired"]))
             )
-            if (count or 0) > get_settings().max_endpoints:
-                raise ValueError("Profile endpoint limit exceeded")
+            report = {
+                "items": saved,
+                "skipped": skipped,
+                "limit": cfg["limit"],
+                "total_after": count,
+            }
+            if preview:
+                await session.rollback()
+                return {"status": "preview", "fits": (count or 0) <= cfg["limit"], **report}
+            if (count or 0) > cfg["limit"]:
+                raise ValueError(f"Import needs {count} slots. Current limit is {cfg['limit']}.")
             session.add(
                 AuditLog(
                     actor="operator",
@@ -159,7 +206,7 @@ async def register(items: list[dict]) -> dict:
             )
             await session.commit()
             await snapshot(session)
-            return {"status": "registered", "items": saved}
+            return {"status": "registered", **report}
 
 
 async def modify(slug: str, *, priority=None, enabled=None, name=None, remove=False) -> dict:
@@ -175,7 +222,7 @@ async def modify(slug: str, *, priority=None, enabled=None, name=None, remove=Fa
             if enabled is not None:
                 proj.enabled = enabled
             if name is not None:
-                if not name.strip() or len(name) > 200:
+                if not name.strip() or not isinstance(name, str) or len(name) > 200:
                     return {"error": "Provide a project name up to 200 characters"}
                 proj.name = name
             if remove:

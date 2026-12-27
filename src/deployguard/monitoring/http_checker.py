@@ -321,7 +321,9 @@ async def check_all_endpoints(
             raise ValueError("Unknown, unapproved or disabled demo project")
     endpoints = list((await session.scalars(stmt)).all())
 
-    if verify and len(endpoints) > settings.max_endpoints:
+    from deployguard.registry import options
+
+    if verify and len(endpoints) > (await options(session))["limit"]:
         raise RuntimeError("Approved registry exceeds cycle budget")
     if scheduled:
         endpoints = await due_endpoints(session, endpoints)
@@ -461,7 +463,13 @@ async def verify_page(
 def _browser_verdict(
     state: ApplicationState, marker: str, result: dict, evidence: dict
 ) -> ClassificationResult:
+    if state == ApplicationState.HEALTHY and (
+        result.get("page_errors") or result.get("api_errors")
+    ):
+        state, marker = ApplicationState.DEGRADED, "browser_runtime_errors"
     browser = {
+        "api_errors": result.get("api_errors", 0),
+        "page_errors": result.get("page_errors", 0),
         "marker": marker,
         "duration_ms": result.get("duration_ms"),
         "console_errors": len(result.get("console_errors") or []),

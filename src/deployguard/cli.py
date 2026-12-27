@@ -4,6 +4,7 @@ import asyncio
 import json
 import shutil
 import sqlite3
+import subprocess  # nosec B404
 import sys
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -100,10 +101,14 @@ def discover(
 
 
 @app.command()
-def import_links(path: Path = typer.Argument(exists=True, dir_okay=False), confirm: bool = False):
+def import_links(
+    path: Path = typer.Argument(exists=True, dir_okay=False),
+    confirm: bool = False,
+    preview: bool = False,
+):
     """Import a JSON array of {slug, url, name?, github_repo?} in one transaction."""
-    if not confirm:
-        raise typer.BadParameter("Review the file and pass --confirm")
+    if confirm == preview:
+        raise typer.BadParameter("Choose --preview or --confirm")
 
     async def apply():
         items = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -114,7 +119,7 @@ def import_links(path: Path = typer.Argument(exists=True, dir_okay=False), confi
             for item in items
         ):
             raise ValueError("Expected a list of deployment objects with slug and url")
-        return await register(items)
+        return await register(items, preview=preview)
 
     emit(run(apply))
 
@@ -183,6 +188,66 @@ def install_skill(directory: Path = typer.Argument(Path.home() / ".agents/skills
         raise typer.BadParameter(f"Already installed at {target}")
     shutil.copytree(src, target)
     typer.echo(str(target))
+
+
+@app.command()
+def setup(claude: bool = False, skip_browser: bool = False):
+    """Initialize a profile, Chromium and skill. Use --claude for Claude Code."""
+    init_db()
+    if not skip_browser:
+        subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], check=True)  # nosec B603
+    directory = Path.home() / (".claude" if claude else ".agents") / "skills"
+    target = directory / "wakequill"
+    if target.exists():
+        typer.echo(f"Existing skill preserved at {target}. Move it aside to reinstall.")
+    else:
+        install_skill(directory)
+    uvx = shutil.which("uvx") or "uvx"
+    args = ["--python", "3.12", "wakequill", "serve-mcp"]
+    if claude and (client := shutil.which("claude")):
+        result = subprocess.run(  # nosec B603
+            [
+                client,
+                "mcp",
+                "add",
+                "--scope",
+                "user",
+                "--transport",
+                "stdio",
+                "wakequill",
+                "--",
+                uvx,
+                *args,
+            ],
+            check=False,
+        )
+        if result.returncode == 0:
+            typer.echo("Restart Claude Code and open /mcp to verify WakeQuill.")
+            return
+        typer.echo(
+            "Could not add WakeQuill. Check the existing entry with claude mcp get wakequill."
+        )
+    elif claude:
+        typer.echo("Claude Code CLI unavailable. Configure the MCP client manually.")
+    emit({"mcpServers": {"wakequill": {"command": uvx, "args": args}}})
+    if claude:
+        raise typer.Exit(1)
+
+
+@app.command()
+def report(format: str = "markdown"):
+    """Export saved evidence as markdown, json or csv."""
+    from deployguard.audit import export
+
+    emit(run(lambda: export(format)))
+
+
+@app.command()
+def registry():
+    """Inspect registry, suggested URL repairs and capacity."""
+    from deployguard.management import manage
+
+    emit(run(lambda: manage("inspect")))
 
 
 @app.command()

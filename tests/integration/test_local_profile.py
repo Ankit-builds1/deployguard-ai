@@ -142,7 +142,7 @@ def test_command_line(tmp_path):
         assert connection.execute("SELECT slug FROM projects").fetchall() == [("one",)]
         assert (
             connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-            == "eeff289561f1"
+            == "b3c08d532a11"
         )
     connection.close()
     run("prune", "--confirm")

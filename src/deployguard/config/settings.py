@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     retention_days: int = Field(default=90, ge=1, le=3650, alias="DEPLOYGUARD_RETENTION_DAYS")
     # Monitoring
     monthly_cycles: int = Field(default=1000, ge=1, le=10000, alias="DEPLOYGUARD_MONTHLY_CYCLES")
-    max_endpoints: int = Field(default=20, ge=1, le=50, alias="DEPLOYGUARD_MAX_ENDPOINTS")
+    max_endpoints: int = Field(default=50, ge=1, le=250, alias="DEPLOYGUARD_MAX_ENDPOINTS")
     max_concurrency: int = Field(default=6, ge=1, le=20, alias="DEPLOYGUARD_MAX_CONCURRENCY")
     http_timeout_seconds: float = Field(default=20.0, ge=1, le=90, alias="DEPLOYGUARD_HTTP_TIMEOUT")
     max_response_bytes: int = Field(

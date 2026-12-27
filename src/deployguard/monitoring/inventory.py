@@ -10,8 +10,9 @@ from sqlalchemy import select
 from deployguard.config.settings import get_settings
 from deployguard.database.models import DeploymentEndpoint, Project
 from deployguard.database.session import get_session
+from deployguard.management import clean_link, relationship_hints
 from deployguard.monitoring.github_discovery import infer_platform
-from deployguard.registry import normalize
+from deployguard.registry import normalize, options
 
 HOSTS = {
     "github": "api.github.com",
@@ -74,7 +75,7 @@ class Inventory:
         if not isinstance(url, str) or not url:
             return
         try:
-            link, platform = normalize(url)
+            link, platform = normalize(clean_link(url) if source == "readme" else url)
         except ValueError:
             return
         host = urlsplit(link).hostname or ""
@@ -112,8 +113,24 @@ class Inventory:
         item = self.items.setdefault(
             link, {"url": link, "platform": platform, "source": key, "sources": [], "repo": None}
         )
-        if repo and not item["repo"] and REPO.fullmatch(repo):
-            item["repo"] = repo
+        item["occurrences"] = item.get("occurrences", 0) + 1
+        mentions = item.setdefault("mentions", [])
+        evidence = item.setdefault("repo_evidence", {})
+        if repo and REPO.fullmatch(repo):
+            if source == "readme":
+                if repo not in mentions:
+                    mentions.append(repo)
+            else:
+                rank = {
+                    "deployment": 4,
+                    "pages": 4,
+                    "production": 3,
+                    "service": 3,
+                    "homepage": 2,
+                }.get(source, 1)
+                evidence[repo] = max(rank, evidence.get(repo, 0))
+                best = [r for r, v in evidence.items() if v == max(evidence.values())]
+                item["repo"] = best[0] if len(best) == 1 else None
         if key not in item["sources"]:
             item["sources"].append(key)
 
@@ -230,7 +247,13 @@ class Inventory:
                 for project in data["projects"]:
                     target = (project.get("targets") or {}).get("production") or {}
                     for alias in target.get("alias") or []:
-                        self.add(alias, "production")
+                        binding = project.get("link") or {}
+                        repo = (
+                            f"{binding.get('org', '')}/{binding.get('repo', '')}"
+                            if binding.get("type") == "github"
+                            else None
+                        )
+                        self.add(alias, "production", repo)
                 nxt = data["pagination"].get("next")
                 if not nxt:
                     break
@@ -240,7 +263,13 @@ class Inventory:
             elif provider == "render":
                 for entry in data:
                     svc = entry["service"]
-                    self.add((svc.get("serviceDetails") or {}).get("url"), "service")
+                    origin = svc.get("repo") or ""
+                    repo = (
+                        origin.removeprefix("https://github.com/").removesuffix(".git")
+                        if origin.startswith("https://github.com/")
+                        else None
+                    )
+                    self.add((svc.get("serviceDetails") or {}).get("url"), "service", repo)
                 if not data or len(data) < 100 and not data[-1].get("cursor"):
                     break
                 cursor = data[-1].get("cursor")
@@ -312,6 +341,11 @@ async def discover(
             inv.issue(type(exc).__name__)
         stats[provider] = {"requests": inv.requests, "repositories": inv.repositories}
     async with get_session() as session:
+        cfg_options = await options(session)
+        retired = set(cfg_options["retired"])
+        excluded = retired.intersection(items)
+        for url in excluded:
+            del items[url]
         existing = {
             ep.url: (p, ep)
             for p, ep in (
@@ -341,6 +375,11 @@ async def discover(
         item["slug"] = slug
     return {
         "status": "partial" if errors else "ok",
+        "excluded_retired_count": len(excluded),
+        "merged_occurrences": sum(i["occurrences"] - 1 for i in items.values()),
+        "remaining_slots": cfg_options["limit"]
+        - sum(e.approved and e.url not in retired for _, e in existing.values()),
+        "relationship_hints": relationship_hints(items.values()),
         "discovered_count": len(items),
         "items": list(items.values()),
         "errors": errors,

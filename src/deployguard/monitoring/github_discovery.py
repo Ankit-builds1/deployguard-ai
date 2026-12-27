@@ -31,7 +31,7 @@ def infer_platform(url: str) -> str | None:
     lower = url.lower()
     parsed = urlparse(lower)
     host = parsed.hostname or ""
-    if any(d in host for d in _IGNORED_DOMAINS):
+    if any(host == d or host.endswith("." + d) for d in _IGNORED_DOMAINS):
         return None
     if host == "huggingface.co" and parsed.path.startswith("/spaces/"):
         return "huggingface"
