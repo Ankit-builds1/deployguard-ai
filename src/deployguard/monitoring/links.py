@@ -18,6 +18,7 @@ class _LinkParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.links: list[str] = []
+        self.anchors: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
@@ -26,6 +27,8 @@ class _LinkParser(HTMLParser):
         target = values.get("href" if tag in {"a", "link"} else "src")
         if target and tag in {"a", "link", "img", "script", "iframe", "source"}:
             self.links.append(target)
+            if tag == "a":
+                self.anchors.append(target)
 
 
 def extract_links(html: str, base_url: str) -> list[str]:
@@ -54,7 +57,7 @@ async def safe_get(client: httpx.AsyncClient, url: str) -> tuple[int, str, str]:
     raise httpx.TooManyRedirects("Too many redirects")
 
 
-async def check_page_links(url: str, limit: int = 25) -> dict[str, Any]:
+async def check_page_links(url: str, limit: int = 25, rendered: bool = False) -> dict[str, Any]:
     limit = max(1, min(limit, MAX_LINKS))
     gate = asyncio.Semaphore(5)
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
@@ -64,18 +67,45 @@ async def check_page_links(url: str, limit: int = 25) -> dict[str, Any]:
             return {"url": url, "ok": False, "error": str(exc)}
         except httpx.HTTPError as exc:
             return {"url": url, "ok": False, "error": type(exc).__name__}
-        links = extract_links(html, final_url)
+        parser = _LinkParser()
+        parser.feed(html)
+        anchors = parser.anchors
+        render_status = "off"
+        if rendered:
+            from deployguard.browser.runner import run_smoke_test
+
+            result = await run_smoke_test(final_url, "links")
+            render_status = "ready" if result.get("rendered_ok") else "unverified"
+            anchors.extend(result.get("links", []))
+        pages = list(
+            dict.fromkeys(
+                urldefrag(urljoin(final_url, x))[0] for x in anchors if isinstance(x, str)
+            )
+        )
+        pages = [x for x in pages if x.startswith(("https://", "http://")) and x != final_url]
+        known = set(pages)
+        assets = [x for x in extract_links(html, final_url) if x not in known]
+        links = pages + assets
 
         async def inspect(link: str) -> dict[str, Any] | None:
             async with gate:
-                try:
-                    code, _, _ = await safe_get(client, link)
-                except UnsafeURLError:
-                    return {"link": link, "problem": "blocked_or_unresolvable"}
-                except httpx.TimeoutException:
-                    return {"link": link, "problem": "unverified_timeout"}
-                except httpx.HTTPError as exc:
-                    return {"link": link, "problem": type(exc).__name__}
+                for attempt in range(3):
+                    try:
+                        code, _, _ = await safe_get(client, link)
+                        break
+                    except UnsafeURLError as exc:
+                        if not str(exc).startswith(("DNS resolution failed", "No IP addresses")):
+                            return {"link": link, "problem": "blocked_or_unresolvable"}
+                        problem = "unverified_dns"
+                    except httpx.HTTPError as exc:
+                        problem = (
+                            "unverified_timeout"
+                            if isinstance(exc, httpx.TimeoutException)
+                            else "unverified_" + type(exc).__name__
+                        )
+                    if attempt == 2:
+                        return {"link": link, "problem": problem}
+                    await asyncio.sleep(0.1 * (attempt + 1))
             # Sites often refuse automated visitors, which does not prove a dead link.
             if code in {401, 403, 405, 429, 999}:
                 return {"link": link, "problem": f"unverified_http_{code}"}
@@ -87,6 +117,9 @@ async def check_page_links(url: str, limit: int = 25) -> dict[str, Any]:
         "url": url,
         "http_status": status,
         "ok": status < 400 and not broken,
+        "rendered": render_status,
+        "page_links": pages[:limit],
+        "assets": assets[: max(0, limit - len(pages))],
         "links_found": len(links),
         "links_checked": min(len(links), limit),
         "broken": broken,

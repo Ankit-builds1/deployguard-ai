@@ -16,6 +16,7 @@ from deployguard.database.models import (
     Incident,
     IncidentEvidence,
     PlatformPolicy,
+    Project,
 )
 from deployguard.database.seed import sync_browser_flags
 from deployguard.database.session import get_session
@@ -96,6 +97,29 @@ async def monitor_once(
 ) -> dict[str, Any]:
     from deployguard.scheduler.lease import cycle
 
+    if projects is not None:
+        if not projects:
+            return {"error": "Select at least one project", "checked": 0}
+        async with get_session() as session:
+            for slug in sorted(projects):
+                p = await session.scalar(select(Project).where(Project.slug == slug))
+                reason = None
+                if not p:
+                    reason = "Unknown project"
+                elif not p.approved:
+                    reason = "Unapproved project"
+                elif not p.enabled:
+                    reason = "Disabled project"
+                elif not await session.scalar(
+                    select(DeploymentEndpoint.id).where(
+                        DeploymentEndpoint.project_id == p.id,
+                        DeploymentEndpoint.enabled,
+                        DeploymentEndpoint.approved,
+                    )
+                ):
+                    reason = "No active approved endpoints"
+                if reason:
+                    raise ValueError(f"{reason} ({slug})")
     async with cycle(mode) as result:
         if "job_id" in result:
             import asyncio

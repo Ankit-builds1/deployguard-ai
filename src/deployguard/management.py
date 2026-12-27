@@ -61,6 +61,7 @@ async def manage(
     limit: int | None = None,
     repo: str | None = None,
     slug: str | None = None,
+    new_url: str | None = None,
 ) -> dict:
     """Preview by default. Keep existing IDs on repairs and project transfers."""
     with profile_lock():
@@ -86,7 +87,19 @@ async def manage(
                     ],
                 }
             changes = []
-            if action == "limit":
+            if action == "repository":
+                project = await session.scalar(select(Project).where(Project.slug == slug))
+                if (
+                    not project
+                    or repo is None
+                    or (repo and not re.fullmatch(r"[\w.-]+/[\w.-]+", repo))
+                ):
+                    raise ValueError(
+                        "Provide an existing slug and owner/repository or empty string"
+                    )
+                changes.append({"slug": slug, "before": project.github_repo, "after": repo or None})
+                project.github_repo = repo or None
+            elif action == "limit":
                 if (
                     limit is None
                     or not 1 <= limit <= 250
@@ -100,6 +113,7 @@ async def manage(
                 "retire",
                 "restore",
                 "repair",
+                "edit",
                 "discard_pending",
                 "move",
             }:
@@ -111,6 +125,8 @@ async def manage(
                     or (repo and not re.fullmatch(r"[\w.-]+/[\w.-]+", repo))
                 ):
                     raise ValueError("Specify a target slug and optional owner/repository")
+                if action == "edit" and (len(urls) != 1 or not new_url):
+                    raise ValueError("Provide one current URL and a new_url")
                 for raw in dict.fromkeys(urls):
                     url = raw if raw in existing else normalize(raw)[0]
                     pair = existing.get(url)
@@ -132,14 +148,36 @@ async def manage(
                             if e.approved:
                                 raise ValueError("Cannot discard an approved endpoint")
                             await session.delete(e)
-                        elif action == "repair":
-                            new, platform = normalize(clean_link(url))
+                        elif action in {"repair", "edit"}:
+                            new, platform = normalize(
+                                (new_url or "") if action == "edit" else clean_link(url)
+                            )
                             if new in existing and new != url:
                                 raise ValueError(
                                     "Duplicate target. Review both records before repair"
                                 )
                             if url in retired or new in retired:
                                 raise ValueError("Restore retired links before repair")
+                            if action == "edit" and new != url:
+                                # Preserve history against the original address.
+                                if not (e.approved and p.approved):
+                                    raise ValueError("Edit approved links only")
+                                session.add(
+                                    DeploymentEndpoint(
+                                        project_id=p.id,
+                                        url=new,
+                                        platform=platform,
+                                        enabled=e.enabled,
+                                        approved=True,
+                                        browser_check_enabled=True,
+                                        role=e.role,
+                                        expected_status=e.expected_status,
+                                    )
+                                )
+                                retired.add(url)
+                                e.enabled = False
+                                changes.append({"url": url, "after": new, "retired": url})
+                                continue
                             e.url, e.platform = new, platform
                             existing[new] = (e, p)
                         elif action == "move":

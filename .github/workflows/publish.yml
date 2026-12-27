@@ -5,7 +5,7 @@ permissions:
   contents: read
 jobs:
   publish:
-    if: github.ref == 'refs/tags/v0.3.0'
+    if: github.ref == 'refs/tags/v0.4.0'
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

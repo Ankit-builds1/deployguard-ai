@@ -8,9 +8,9 @@
 <a href="#quick-start">Quick start</a> &nbsp; / &nbsp;
 <a href="#connect-your-mcp-client">Client setup</a> &nbsp; / &nbsp;
 <a href="#install-the-skill">Skill</a> &nbsp; / &nbsp;
-<a href="docs/tools.md">Tool reference</a> &nbsp; / &nbsp;
-<a href="docs/operations.md">Operations</a> &nbsp; / &nbsp;
-<a href="LICENSE">MIT license</a>
+<a href="https://github.com/Ankit-builds1/wakequill/blob/main/docs/tools.md">Tool reference</a> &nbsp; / &nbsp;
+<a href="https://github.com/Ankit-builds1/wakequill/blob/main/docs/operations.md">Operations</a> &nbsp; / &nbsp;
+<a href="https://github.com/Ankit-builds1/wakequill/blob/main/LICENSE">MIT license</a>
 </p>
 
 ---
@@ -28,7 +28,7 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/). Run these
 With the Claude Code CLI on your PATH, run this once.
 
 ```sh
-uvx --python 3.12 wakequill@0.3.0 setup --claude
+uvx --python 3.12 wakequill@0.4.0 setup --claude
 ```
 
 Setup creates your local profile, downloads Chromium, installs the skill in `~/.claude/skills/wakequill` and registers a user-level MCP server. Restart Claude Code and check `/mcp`. A fresh profile has no projects. Replace the example below with a public URL you control.
@@ -38,14 +38,14 @@ Setup creates your local profile, downloads Chromium, installs the skill in `~/.
 ### Claude Desktop, Codex and other clients
 
 ```sh
-uvx --python 3.12 wakequill@0.3.0 setup
+uvx --python 3.12 wakequill@0.4.0 setup
 ```
 
 This installs the skill in `~/.agents/skills/wakequill` and prints the MCP configuration. Merge it into your [client settings](#connect-your-mcp-client). Clients that do not load local skills can use the MCP tools directly. Use `--skip-browser` if Chromium is already installed for this Playwright version. Linux may require additional browser libraries.
 
-### Upgrade from 0.2
+### Upgrade from 0.2 or 0.3
 
-Back up your profile and stop any running worker. For an existing unpinned uvx entry, run `uvx --refresh-package wakequill --python 3.12 wakequill status` and restart the client. Change pinned entries to `wakequill@0.3.0`. The profile upgrades on first use. Setup preserves existing skills. To refresh the Claude Code skill, move the old wakequill folder outside the skills directory, then run `uvx --python 3.12 wakequill@0.3.0 install-skill ~/.claude/skills`.
+Back up your profile and stop any running worker. For an existing unpinned uvx entry, run `uvx --refresh-package wakequill --python 3.12 wakequill status` and restart the client. Change pinned entries to `wakequill@0.4.0`. The profile upgrades on first use. Setup preserves existing skills. To refresh the Claude Code skill, run `uvx --python 3.12 wakequill@0.4.0 install-skill ~/.claude/skills --upgrade`. The installer backs up the old skill outside the skills directory. Run `uvx --python 3.12 wakequill@0.4.0 --version` and compare it with `get_scheduler_status` in the restarted client.
 
 ### Audit a portfolio
 
@@ -124,7 +124,7 @@ The [companion skill](https://github.com/Ankit-builds1/wakequill/blob/main/skill
 uvx --python 3.12 wakequill install-skill
 ```
 
-With a persistent installation, use `wakequill install-skill`. The default destination is `~/.agents/skills/wakequill`. For another skills directory, pass its parent explicitly, for example `wakequill install-skill ~/.claude/skills`. The installer refuses to overwrite existing files.
+The default destination is `~/.agents/skills/wakequill`. For Claude Code, use `uvx --python 3.12 wakequill install-skill ~/.claude/skills`. Add `--upgrade` to back up and replace an existing copy.
 
 Restart the client and try **$wakequill list my apps and explain the latest check**.
 
@@ -156,9 +156,23 @@ flowchart LR
 | Prepare for a demo | `schedule_demo_readiness` | `get_scheduler_status` |
 | Review reliability | `get_reliability_report` | `get_performance_report`, `get_failure_risk` |
 
+## Reading the evidence
+
+See the [0.4 verification notes](https://github.com/Ankit-builds1/wakequill/blob/main/docs/verification-0.4.md) for all 20 audit findings.
+
+- If a script or stylesheet repeatedly fails to load, the result is UNKNOWN. Browser evidence lists affected assets without URL queries. Failed API calls include dependency hosts. A third-party failure may affect only part of the page.
+- Running Hugging Face Spaces with a valid public app host get a browser check. The wrapper HTTP status and app response are separate. Missing app hosts leave only runtime evidence.
+- For JavaScript sites, ask for `check_broken_links` with `rendered=true`. Navigation links take priority over assets. Connection failures remain unverified after three attempts.
+- Reliability targets require 20 conclusive samples spanning at least 24 hours. Response time covers HTTP transfers, including redirects, from request headers through body reads. It excludes connection setup and redirect policy checks. Local network conditions still affect measurements.
+
 ## Discover your deployments
 
-WakeQuill includes account discovery directly to the MCP server and CLI. No other MCP server is required. For an existing uvx setup, refresh the tool with `uvx --refresh-package wakequill --python 3.12 wakequill status` and restart the client. For a persistent installation, run `uv tool upgrade wakequill`.
+If GitHub limits a scan, retain the partial results. Check `stats.github` for the number of listed and completed repositories, the reset time in Unix seconds when available, and `resume_offset`. Repeat the same discovery with `github_offset` (CLI `--github-offset`) after reset. Repository order can change between scans. Review combined results before import.
+
+WakeQuill groups subordinate README paths under a site and separates GitHub Pages projects. To correct a project mapping, preview `manage_registry` with action `repository`, slug and repo. For a changed address use action `edit`, one entry in urls and a new_url. Confirmation retires the previous URL with its history and adds a fresh endpoint.
+
+
+The MCP server and CLI both support account discovery. No other MCP server is required. For an existing uvx setup, refresh the tool with `uvx --refresh-package wakequill --python 3.12 wakequill status` and restart the client. For a persistent installation, run `uv tool upgrade wakequill`.
 
 > $wakequill Find my deployments on GitHub, Render and Vercel. Include private repositories I have granted access to. Group duplicates and show the source of each URL. Ask me which links to register, then check those projects once without recovery.
 

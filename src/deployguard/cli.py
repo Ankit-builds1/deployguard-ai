@@ -14,12 +14,21 @@ import typer
 from filelock import FileLock, Timeout
 from sqlalchemy import delete
 
+from deployguard import __version__
 from deployguard.config.settings import get_settings
 from deployguard.database import models as db
 from deployguard.database.session import get_session
 from deployguard.registry import initialize, profile_lock, register
 
 app = typer.Typer(no_args_is_help=True, help="Manage your local WakeQuill profile.")
+
+
+@app.callback(invoke_without_command=True)
+def version_info(version: bool = typer.Option(False, "--version", is_eager=True)):
+    """Show the installed WakeQuill version."""
+    if version:
+        typer.echo(f"WakeQuill {__version__}")
+        raise typer.Exit()
 
 
 def emit(data):
@@ -61,7 +70,7 @@ def status():
     """Report monthly usage, last worker result and watcher heartbeat."""
     from deployguard.scheduler.lease import usage
 
-    emit(run(usage))
+    emit({"version": __version__, **run(usage)})
 
 
 @app.command()
@@ -69,13 +78,14 @@ def discover(
     username: str | None = None,
     providers: str = "github",
     include_private: bool = False,
+    github_offset: int = 0,
     output: Path | None = None,
 ):
     """Preview comma-separated account sources. Optionally write a reviewable import file."""
     from deployguard.monitoring.inventory import discover as inventory
 
     sources = [p.strip().lower() for p in providers.split(",")]
-    result = run(lambda: inventory(sources, username, include_private))
+    result = run(lambda: inventory(sources, username, include_private, github_offset))
     if output and result.get("items"):
         rows = [
             {"slug": item["slug"], "url": item["url"], "github_repo": item["repo"]}
@@ -178,16 +188,26 @@ def install_browser():
 
 
 @app.command()
-def install_skill(directory: Path = typer.Argument(Path.home() / ".agents/skills")):
-    """Copy the included skill under a client's skills directory without overwriting it."""
+def install_skill(
+    directory: Path = typer.Argument(Path.home() / ".agents/skills"), upgrade: bool = False
+):
+    """Install the skill. Use --upgrade to back up and replace an existing copy."""
     src = Path(__file__).resolve().parent / "skill"
     if not src.exists():
         src = Path(__file__).resolve().parents[2] / "skills/wakequill"
     target = directory.expanduser() / "wakequill"
     if target.exists():
-        raise typer.BadParameter(f"Already installed at {target}")
+        if not upgrade or target.is_symlink() or not (target / "SKILL.md").is_file():
+            raise typer.BadParameter(
+                f"Already installed at {target}. Use --upgrade to back up and replace."
+            )
+        backup_path = target.parent.parent / (
+            "wakequill-backup-" + datetime.now(UTC).strftime("%Y%m%d%H%M%S%f")
+        )
+        target.rename(backup_path)
+        typer.echo(f"Previous skill saved at {backup_path}")
     shutil.copytree(src, target)
-    typer.echo(str(target))
+    typer.echo(f"WakeQuill {__version__} installed at {target}")
 
 
 @app.command()
@@ -199,7 +219,7 @@ def setup(claude: bool = False, skip_browser: bool = False):
     directory = Path.home() / (".claude" if claude else ".agents") / "skills"
     target = directory / "wakequill"
     if target.exists():
-        typer.echo(f"Existing skill preserved at {target}. Move it aside to reinstall.")
+        typer.echo(f"Existing skill preserved at {target}. Use install-skill --upgrade.")
     else:
         install_skill(directory)
     uvx = shutil.which("uvx") or "uvx"

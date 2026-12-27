@@ -32,7 +32,7 @@ def aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
-def slo_status(good: int, total: int, target_pct: float) -> dict[str, Any]:
+def slo_status(good: int, total: int, target_pct: float, rows) -> dict[str, Any]:
     allowed = total * (100 - target_pct) / 100
     failed = total - good
     result: dict[str, Any] = {
@@ -40,6 +40,9 @@ def slo_status(good: int, total: int, target_pct: float) -> dict[str, Any]:
         "conclusive_checks": total,
         "healthy_checks": good,
     }
+    times = [aware(r.checked_at) for r in rows if r.classified_state != "UNKNOWN"]
+    if total >= MIN_SLO_SAMPLES and max(times) - min(times) < timedelta(hours=24):
+        return {**result, "met": None, "note": "Needs conclusive checks spanning at least 24 hours"}
     if total < MIN_SLO_SAMPLES:
         return {**result, "met": None, "note": f"Needs {MIN_SLO_SAMPLES} conclusive checks"}
     return {
@@ -149,7 +152,7 @@ async def reliability_report(
                 "platform": ep.platform,
                 "checks": sum(seen.values()),
                 "healthy_pct": round(seen["HEALTHY"] / usable * 100, 1) if usable else None,
-                "slo": slo_status(seen["HEALTHY"], usable, slo_pct),
+                "slo": slo_status(seen["HEALTHY"], usable, slo_pct, series[eid]),
             }
         )
     return {
@@ -168,7 +171,7 @@ async def reliability_report(
             if conclusive
             else None
         ),
-        "slo": slo_status(states["HEALTHY"], conclusive, slo_pct),
+        "slo": slo_status(states["HEALTHY"], conclusive, slo_pct, checks),
         "response_ms": {
             "samples": len(latency),
             "p50": percentile(latency, 0.5),

@@ -97,7 +97,7 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
     runtime_error = False
     seen = ""
     # These scenarios run unattended, so they keep evidence but never screenshots.
-    public_page = scenario_name in {"demo", "page_ready"}
+    public_page = scenario_name in {"demo", "page_ready", "links"}
 
     try:
         from playwright.async_api import async_playwright
@@ -125,16 +125,28 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
             def page_error(_):
                 failures["page_errors"] += 1
 
+            assets: list[str] = []
+            dependencies: list[str] = []
+
             def api_error(request):
-                if (
-                    request.resource_type in {"xhr", "fetch"}
-                    and urlparse(request.url).hostname == urlparse(url).hostname
-                ):
+                parsed = urlparse(request.url)
+                host = parsed.hostname or ""
+                if not host:
+                    return
+                if request.resource_type in {"xhr", "fetch"}:
                     failures["api_errors"] += 1
+                    if host not in dependencies and len(dependencies) < 20:
+                        dependencies.append(host)
+                elif (
+                    request.resource_type in {"script", "stylesheet"}
+                    and host == urlparse(url).hostname
+                    and len(assets) < 10
+                ):
+                    assets.append(redact_secrets(host + parsed.path[:180]))
 
             page.on("pageerror", page_error)
             page.on("requestfailed", api_error)
-            page.on("response", lambda r: api_error(r.request) if r.status >= 500 else None)
+            page.on("response", lambda r: api_error(r.request) if r.status >= 400 else None)
             page.on(
                 "console",
                 lambda msg: (
@@ -142,22 +154,55 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
                 ),
             )
 
-            response = await page.goto(url, wait_until="domcontentloaded", timeout=25000)
-            if scenario_name == "streamlit_default":
+            framework = "generic"
+            for _attempt in range(3):
+                assets.clear()
+                dependencies.clear()
+                failures.update(page_errors=0, api_errors=0)
+                response = await page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                await page.wait_for_timeout(1500)
+                if not assets or click_wake_if_sleeping:
+                    break
+            if (
+                scenario_name == "streamlit_default"
+                or await page.locator(
+                    '[data-testid="stApp"],[data-testid="stAppViewContainer"],[data-testid="stException"]'
+                ).count()
+            ):
+                framework = "streamlit"
                 outcome = await streamlit_readiness(page)
                 runtime_error = outcome == "runtime_error"
                 sleep_detected = outcome == "sleep"
+                seen = "ready" if outcome == "ready" else outcome
                 rendered_ok = (
                     outcome == "ready"
                     and response is not None
                     and response.ok
                     and urlparse(page.url).hostname == urlparse(url).hostname
                 )
-            else:
-                await page.wait_for_timeout(1500 if public_page else 3500)
-                if public_page:
-                    seen = await page_state(page)
-
+            elif await page.locator("gradio-app,.gradio-container").count():
+                framework = "gradio"
+                seen = "unverified"
+                for _ in range(40):
+                    if await page.locator(
+                        ".gradio-container :is(button,input,textarea,.prose,img,canvas):visible"
+                    ).count():
+                        seen = await page_state(page, 1)
+                        break
+                    await asyncio.sleep(0.5)
+            elif public_page:
+                seen = await page_state(page)
+            links = []
+            if scenario_name == "links":
+                for frame in page.frames:
+                    if frame == page.main_frame or (urlparse(frame.url).hostname or "").endswith(
+                        ".streamlit.app"
+                    ):
+                        links.extend(
+                            await frame.locator("a[href]").evaluate_all(
+                                "nodes => nodes.slice(0,500).map(n=>n.href)"
+                            )
+                        )
             body_text = (await page.inner_text("body")).lower()
             if (
                 "this app has gone to sleep" in body_text
@@ -177,7 +222,7 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
                         wake_clicked = True
                         await page.wait_for_timeout(5000)
 
-            if scenario_name != "streamlit_default":
+            if framework != "streamlit":
                 if not public_page:
                     await page.screenshot(path=str(screenshot_path), full_page=False)
                 rendered_ok = bool(body_text.strip()) and not sleep_detected
@@ -207,6 +252,12 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
         "url": url,
         "scenario_name": scenario_name,
         **failures,
+        "framework": framework,
+        "asset_failures": assets,
+        "dependencies": dependencies,
+        "attempts": _attempt + 1,
+        "links": links,
+        "app_http_status": response.status if response else None,
         "rendered_ok": rendered_ok,
         "sleep_screen_detected": sleep_detected,
         "wake_clicked": wake_clicked,
@@ -226,7 +277,7 @@ async def streamlit_readiness(page: Any) -> str:
         ready = False
         for frame in page.frames:
             host = urlparse(frame.url).hostname or ""
-            if not host.endswith(".streamlit.app"):
+            if frame != page.main_frame and not host.endswith(".streamlit.app"):
                 continue
             text = (await frame.locator("body").inner_text(timeout=1500)).lower()
             if "this app has gone to sleep" in text or "yes, get this app back up" in text:

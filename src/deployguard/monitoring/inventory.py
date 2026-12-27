@@ -39,6 +39,7 @@ class Inventory:
         self.errors = errors
         self.requests = 0
         self.repositories = 0
+        self.progress: dict = {}
 
     def issue(self, reason, scope="account"):
         self.errors.append({"provider": self.provider, "scope": scope, "reason": reason})
@@ -56,6 +57,16 @@ class Inventory:
             headers=headers,
             follow_redirects=False,
         )
+        if self.provider == "github":
+            for name in ("remaining", "reset"):
+                if value := r.headers.get("x-ratelimit-" + name):
+                    self.progress[name] = value
+            if r.status_code in {403, 429} and (
+                r.status_code == 429 or self.progress.get("remaining") == "0"
+            ):
+                raise StopInventory(
+                    "GitHub quota exhausted. Resume after reset or configure GITHUB_TOKEN."
+                )
         if optional and r.status_code == 404:
             return None
         if (
@@ -134,7 +145,7 @@ class Inventory:
         if key not in item["sources"]:
             item["sources"].append(key)
 
-    async def github(self, client, username, private):
+    async def github(self, client, username, private, offset=0):
         if private and not self.token:
             raise StopInventory("Private discovery requires GITHUB_TOKEN")
         if not username and not self.token:
@@ -151,18 +162,31 @@ class Inventory:
             if authenticated
             else {"type": "owner"}
         )
-        page = 1
+        page = offset // 100 + 1
+        self.progress.update(resume_offset=offset, listed=0)
+        opts.update(sort="full_name", direction="asc")
         while True:
             r = await self.read(client, path, {**opts, "per_page": 100, "page": page})
             rows = r.json()
+            self.progress["listed"] += len(rows)
             for row in rows:
+                name = row["full_name"]
+                if (
+                    REPO.fullmatch(name)
+                    and (private or not row.get("private"))
+                    and (not username or name.split("/")[0].lower() == username.lower())
+                ):
+                    self.add(row.get("homepage"), "homepage", name)
+            for index, row in enumerate(rows, start=(page - 1) * 100):
+                if index < offset:
+                    continue
+                self.progress["resume_offset"] = index
                 repo = row["full_name"]
                 if not REPO.fullmatch(repo) or (row.get("private") and not private):
                     continue
                 if username and repo.split("/")[0].lower() != username.lower():
                     continue
-                self.repositories += 1
-                self.add(row.get("homepage"), "homepage", repo)
+
                 base = "/repos/" + repo
                 if row.get("has_pages"):
                     pages = await self.read(client, base + "/pages", scope=repo)
@@ -207,7 +231,10 @@ class Inventory:
                             and events[0].get("state") == "success"
                         ):
                             self.add(events[0].get("environment_url"), "deployment", repo)
+                self.repositories += 1
+                self.progress["resume_offset"] = index + 1
             if "next" not in r.links and len(rows) < 100:
+                self.progress["resume_offset"] = None
                 break
             page += 1
 
@@ -301,9 +328,44 @@ class Inventory:
             page += 1
 
 
+def group_pages(items: dict, existing: set[str]) -> None:
+    """Only collapse subordinate README links. Keep provider and registered routes."""
+    groups: dict = {}
+    for url in items:
+        parsed = urlsplit(url)
+        host = parsed.hostname or ""
+        if host == "huggingface.co":
+            continue
+        segment = parsed.path.strip("/").split("/")[0] if host.endswith(".github.io") else ""
+        groups.setdefault((host, segment), []).append(url)
+    for urls in groups.values():
+        primary = min(
+            urls,
+            key=lambda u: (
+                u not in existing,
+                items[u]["sources"] == ["github:readme"],
+                len(urlsplit(u).path),
+                u,
+            ),
+        )
+        for url in urls:
+            if url == primary or url in existing or items[url]["sources"] != ["github:readme"]:
+                continue
+            parent = items[primary]
+            child = items.pop(url)
+            parent.setdefault("paths", []).append(urlsplit(url).path)
+            parent["mentions"] = sorted(set(parent["mentions"] + child["mentions"]))
+            parent["occurrences"] += child["occurrences"]
+
+
 async def discover(
-    providers: list[str] | None = None, username: str | None = None, include_private: bool = False
+    providers: list[str] | None = None,
+    username: str | None = None,
+    include_private: bool = False,
+    github_offset: int = 0,
 ) -> dict:
+    if github_offset < 0:
+        raise ValueError("Use a nonnegative github_offset")
     cfg = get_settings()
     if cfg.kill_switch:
         return {"status": "skipped", "reason": "kill_switch_enabled", "items": []}
@@ -325,6 +387,7 @@ async def discover(
                         client,
                         username or (None if include_private else cfg.github_username),
                         include_private,
+                        github_offset,
                     )
                 else:
                     await inv.hosting(client)
@@ -339,7 +402,11 @@ async def discover(
             AttributeError,
         ) as exc:
             inv.issue(type(exc).__name__)
-        stats[provider] = {"requests": inv.requests, "repositories": inv.repositories}
+        stats[provider] = {
+            "requests": inv.requests,
+            "repositories": inv.repositories,
+            **inv.progress,
+        }
     async with get_session() as session:
         cfg_options = await options(session)
         retired = set(cfg_options["retired"])
@@ -353,6 +420,7 @@ async def discover(
             ).all()
         }
         slugs = set((await session.scalars(select(Project.slug))).all())
+    group_pages(items, set(existing))
     for link, item in sorted(items.items()):
         pair = existing.get(link)
         if pair:

@@ -28,6 +28,9 @@ def server_env(tmp_path, **extra):
 async def exercise(client):
     async with client:
         tools = {tool.name for tool in await client.list_tools()}
+        from deployguard import __version__
+
+        assert client.server_info.version == __version__
         assert len(tools) == 54
         assert {"discover_deployments", "discover_github_deployments"} <= tools
         assert {str(r.uri) for r in await client.list_resources()} == RESOURCES

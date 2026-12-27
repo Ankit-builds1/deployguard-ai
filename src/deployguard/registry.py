@@ -75,6 +75,7 @@ def normalize(url: str) -> tuple[str, str]:
         or u.query
         or u.fragment
         or len(url) > 512
+        or "*" in url
         or "\\" in url
         or any(c.isspace() for c in url)
     ):
@@ -108,7 +109,7 @@ async def register(items: list[dict], *, preview=False) -> dict:
             cfg = await options(session)
             saved = []
             seen: dict[str, str] = {}
-            skipped = []
+            skipped: list[dict] = []
             if len(items) > 500:
                 raise ValueError("Split imports into batches of 500 or fewer")
 
@@ -163,10 +164,16 @@ async def register(items: list[dict], *, preview=False) -> dict:
                 )
                 if ep and ep.project_id != proj.id:
                     raise ValueError("Link already registered under another project")
+                ignored = []
+                if item.get("name") and proj.name != name:
+                    ignored.append("name")
+                if repo and proj.github_repo != repo:
+                    ignored.append("github_repo")
                 if ep and ep.approved:
                     skipped.append(
                         {
                             "url": url,
+                            "ignored_fields": ignored,
                             "reason": "existing" if ep.enabled and proj.enabled else "paused",
                         }
                     )
@@ -176,9 +183,16 @@ async def register(items: list[dict], *, preview=False) -> dict:
                     session.add(ep)
                 ep.platform = platform
                 ep.enabled = ep.approved = True
-                ep.browser_check_enabled = platform != "huggingface"
+                ep.browser_check_enabled = True
                 await session.flush()
-                saved.append({"slug": slug, "url": url, "platform": platform})
+                saved.append(
+                    {
+                        "slug": slug,
+                        "url": url,
+                        "platform": platform,
+                        **({"ignored_fields": ignored} if ignored else {}),
+                    }
+                )
             count = await session.scalar(
                 select(func.count())
                 .select_from(DeploymentEndpoint)

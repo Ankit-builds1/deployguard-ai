@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 from deployguard.database.models import HealthCheck, Project
 from deployguard.database.session import get_session
 from deployguard.intelligence.providers import diagnose_with_fallback
+from deployguard.intelligence.rag import retrieve_similar_incidents
 
 
 async def diagnose_project(slug: str) -> dict[str, Any]:
@@ -35,6 +36,22 @@ async def diagnose_project(slug: str) -> dict[str, Any]:
                 "evidence": latest.evidence if latest else {},
             }
             report = await diagnose_with_fallback(context)
-            diagnoses.append({"url": ep.url, "report": report.model_dump()})
+            message = (
+                (latest.evidence.get("runtime_error") or latest.error_message or "")
+                if latest
+                else ""
+            )
+            query = "Launch timed out" if "launch timed out" in message.lower() else message[:120]
+            matches = (
+                await retrieve_similar_incidents(session, query, ep.platform)
+                if query.strip()
+                else []
+            )
+            if matches:
+                report.probable_causes.insert(0, matches[0]["root_cause"])
+                report.recommended_actions.insert(0, matches[0]["recovery_action"])
+            elif not latest or ep.current_state in {"UNKNOWN", "DEGRADED"}:
+                report.confidence = min(report.confidence, 0.35)
+            diagnoses.append({"url": ep.url, "knowledge": matches, "report": report.model_dump()})
 
         return {"project": project.name, "slug": project.slug, "diagnoses": diagnoses}

@@ -1,5 +1,13 @@
 # Changes
 
+## 0.4.0
+
+- Retry failed assets, report dependency failures, detect Streamlit and Gradio by page content and verify running Spaces at their app hosts.
+- Resume GitHub discovery after quota resets, group README paths, correct repository mappings and replace endpoint URLs while keeping history.
+- Inspect rendered links, distinguish connection errors and use provider errors in incident diagnosis.
+- Require a full day of conclusive samples for reliability targets. Reject inactive selections before consuming worker cycles.
+- Check the server version from the client and upgrade the local skill with a backup.
+
 ## 0.3.0
 
 - Install the MCP server and skill together in Claude Code with `setup --claude`.

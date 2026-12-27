@@ -58,3 +58,11 @@ Each tool is available over stdio and authenticated loopback HTTP.
 | `get_alert_history` | Return recent alert notifications. |
 | `configure_notification_channel` | Select a local alert channel for --notify. Enabling requires configured credentials. |
 | `send_test_notification` | Send a test notification through the configured channel. |
+
+## Changes in 0.4
+
+Use `get_scheduler_status` to check the connected server version. Both discovery tools accept `github_offset` to continue a partial scan. Check `stats.github.resume_offset` and retain the first result for comparison.
+
+In `manage_registry`, preview `repository` with a slug and repo or `edit` with one current URL in urls and its replacement in new_url. Use `confirm=true` only after reviewing the change. The old address is retired and its history stays accessible.
+
+For a client-rendered site pass `rendered=true` to `check_broken_links`. Review the unverified list separately from confirmed HTTP failures.

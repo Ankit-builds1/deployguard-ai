@@ -1,6 +1,7 @@
 """Asynchronous, SSRF-safe HTTP health monitoring engine."""
 
 import asyncio
+import re
 import time
 from datetime import UTC, datetime
 from urllib.parse import urlparse
@@ -9,6 +10,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from deployguard import __version__
 from deployguard.adapters import ClassificationResult, ProbeObservation, get_adapter
 from deployguard.adapters.render import SLOW_SUCCESS
 from deployguard.browser.runner import in_browser_loop, run_smoke_test
@@ -53,6 +55,7 @@ async def _fetch_hf_space_stage(
             runtime = data.get("runtime", {}) or {}
             return {
                 "stage": runtime.get("stage"),
+                "runtime_error": redact_secrets(str(runtime.get("errorMessage") or ""))[:500],
                 "hardware": (runtime.get("hardware") or {}).get("current"),
                 "requested": (runtime.get("hardware") or {}).get("requested"),
                 "host": data.get("host") or data.get("subdomain"),
@@ -99,20 +102,30 @@ async def probe_endpoint(
         client = httpx.AsyncClient(
             follow_redirects=False,
             timeout=httpx.Timeout(timeout),
-            headers={"User-Agent": "WakeQuill/0.1"},
+            headers={"User-Agent": f"WakeQuill/{__version__}"},
         )
 
     try:
         current_url = url
-        start = time.perf_counter()
+        network_ms = 0.0
+        hop_start = time.perf_counter()
         response: httpx.Response | None = None
+
+        async def trace(event: str, info: dict) -> None:
+            # Exclude connection-pool wait and local TCP/TLS setup from transfer samples.
+            nonlocal hop_start
+            if event.endswith(".send_request_headers.started"):
+                hop_start = time.perf_counter()
 
         # Manually follow up to 5 redirects, validating each hop for SSRF
         for _ in range(5):
             hop_start = time.perf_counter()
-            async with client.stream("GET", current_url, timeout=timeout) as resp:
+            async with client.stream(
+                "GET", current_url, timeout=timeout, extensions={"trace": trace}
+            ) as resp:
                 ttfb_ms = (time.perf_counter() - hop_start) * 1000.0
                 if resp.is_redirect and "location" in resp.headers:
+                    network_ms += ttfb_ms
                     next_url = (
                         str(resp.next_request.url)
                         if resp.next_request
@@ -130,6 +143,7 @@ async def probe_endpoint(
                     total_read += len(chunk)
                     if total_read >= max_bytes:
                         break
+                network_ms += (time.perf_counter() - hop_start) * 1000
                 body_text = b"".join(chunks).decode("utf-8", errors="replace")
                 obs.http_status = resp.status_code
                 obs.headers = {k.lower(): v for k, v in resp.headers.items()}
@@ -138,7 +152,7 @@ async def probe_endpoint(
                 response = resp
                 break
 
-        obs.total_response_ms = round((time.perf_counter() - start) * 1000.0, 2)
+        obs.total_response_ms = round(network_ms, 2)
         if response is None and obs.http_status is None:
             obs.error_message = "Too many redirects"
 
@@ -153,7 +167,7 @@ async def probe_endpoint(
 
     except httpx.TimeoutException as exc:
         obs.timed_out = True
-        obs.total_response_ms = round(timeout * 1000.0, 2)
+        obs.total_response_ms = round(network_ms + (time.perf_counter() - hop_start) * 1000, 2)
         obs.error_message = redact_secrets(f"Timeout: {exc}")
     except UnsafeURLError as exc:
         obs.error_message = f"Blocked redirect target: {exc}"
@@ -165,6 +179,8 @@ async def probe_endpoint(
 
     adapter = get_adapter(platform)
     classification = adapter.classify(obs)
+    if obs.platform_api_data.get("runtime_error"):
+        classification.evidence["runtime_error"] = obs.platform_api_data["runtime_error"]
     return obs, classification
 
 
@@ -177,10 +193,31 @@ def browser_scenario(platform: str) -> str:
     return "streamlit_default" if platform == "streamlit" else "page_ready"
 
 
+def space_url(host: str | None) -> str | None:
+    host = (host or "").lower().removeprefix("https://").rstrip("/")
+    if "." not in host:
+        host += ".hf.space"
+    return "https://" + host + "/" if re.fullmatch(r"[a-z0-9][a-z0-9-]*\.hf\.space", host) else None
+
+
+async def app_url(url: str) -> str:
+    space = _extract_hf_space_id(url)
+    if not space:
+        return url
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", space):
+        raise ValueError("Invalid Space identifier")
+    async with httpx.AsyncClient(follow_redirects=False) as client:
+        data = await _fetch_hf_space_stage(client, space)
+    target = space_url(data.get("host"))
+    if not target:
+        raise ValueError("No verified public Space host")
+    return target
+
+
 def needs_browser(ep: DeploymentEndpoint, cls: ClassificationResult) -> bool:
-    """An HTTP success is only a candidate for HEALTHY. Spaces use their runtime API instead."""
+    """An HTTP success is only a candidate for HEALTHY. Running Spaces also need a browser."""
     if ep.platform == "huggingface":
-        return False
+        return cls.evidence.get("hf_stage") in {"RUNNING", "RUNNING_BUILDING"}
     if ep.platform == "streamlit":
         return cls.evidence.get("reason") == "browser_required"
     return cls.state == ApplicationState.HEALTHY
@@ -345,7 +382,7 @@ async def check_all_endpoints(
     async with httpx.AsyncClient(
         follow_redirects=False,
         timeout=httpx.Timeout(settings.http_timeout_seconds),
-        headers={"User-Agent": "WakeQuill/0.1"},
+        headers={"User-Agent": f"WakeQuill/{__version__}"},
     ) as client:
 
         async def _worker(ep: DeploymentEndpoint) -> None:
@@ -426,6 +463,12 @@ async def verify_in_browser(
 ) -> ClassificationResult:
     if ep.platform == "streamlit":
         return await verify_streamlit(ep.url, obs)
+    if ep.platform == "huggingface":
+        target = space_url(obs.platform_api_data.get("host"))
+        if not target:
+            return cls
+        cls.evidence.update(app_url=target, wrapper_http_status=obs.http_status)
+        return await verify_page(target, obs, cls)
     return await verify_page(ep.url, obs, cls)
 
 
@@ -447,7 +490,11 @@ async def verify_page(
 ) -> ClassificationResult:
     """Reconcile an HTTP success with what a visitor actually sees."""
     result = await _browse(url, "page_ready")
-    if result.get("rendered_ok") and not result.get("error"):
+    if result.get("sleep_screen_detected"):
+        state, marker = ApplicationState.SLEEPING, "sleep_screen"
+    elif result.get("runtime_error") or (result.get("app_http_status") or 0) >= 500:
+        state, marker = ApplicationState.DOWN, "runtime_error"
+    elif result.get("rendered_ok") and not result.get("error"):
         state, marker = ApplicationState.HEALTHY, "page_rendered"
     elif result.get("page_state") == "error_page":
         state, marker = ApplicationState.DOWN, "error_page"
@@ -467,7 +514,20 @@ def _browser_verdict(
         result.get("page_errors") or result.get("api_errors")
     ):
         state, marker = ApplicationState.DEGRADED, "browser_runtime_errors"
+    if result.get("asset_failures"):
+        state, marker = ApplicationState.UNKNOWN, "asset_load_failed"
     browser = {
+        **{
+            key: result[key]
+            for key in (
+                "framework",
+                "dependencies",
+                "asset_failures",
+                "attempts",
+                "app_http_status",
+            )
+            if key in result
+        },
         "api_errors": result.get("api_errors", 0),
         "page_errors": result.get("page_errors", 0),
         "marker": marker,
@@ -477,7 +537,15 @@ def _browser_verdict(
     verdict = {**evidence, "browser": browser}
     if state == ApplicationState.HEALTHY:
         verdict["verification"] = "browser"
-    return ClassificationResult(state, 0.4 if state == ApplicationState.UNKNOWN else 0.96, verdict)
+    return ClassificationResult(
+        state,
+        0.4
+        if state == ApplicationState.UNKNOWN
+        else 0.65
+        if marker == "browser_runtime_errors"
+        else 0.96,
+        verdict,
+    )
 
 
 async def verify_render(

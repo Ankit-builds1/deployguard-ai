@@ -17,6 +17,7 @@ from mcp.types import ToolAnnotations
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import selectinload
 
+from deployguard import __version__
 from deployguard.config.settings import get_settings
 from deployguard.database.models import (
     DeploymentEndpoint,
@@ -38,7 +39,7 @@ from deployguard.monitoring.tls_checker import check_tls_certificate
 from deployguard.registry import initialize, modify, register, stale
 from deployguard.security.url_validator import UnsafeURLError, validate_public_url
 
-mcp = FastMCP("WakeQuill")
+mcp = FastMCP("WakeQuill", version=__version__)
 
 # Clients can use these hints to ask before a tool stores data, alerts someone or wakes an app.
 READS = ToolAnnotations(read_only_hint=True)
@@ -122,6 +123,8 @@ async def list_projects(include_disabled: bool = False) -> list[dict[str, Any]]:
                     "endpoints": [
                         {
                             "id": ep.id,
+                            "approved": ep.approved,
+                            "enabled": ep.enabled,
                             "url": ep.url,
                             "platform": ep.platform,
                             "state": "STALE"
@@ -236,23 +239,26 @@ async def disable_project(slug: str, confirm: bool = False) -> dict[str, Any]:
 
 @mcp.tool(annotations=READS)
 async def discover_github_deployments(
-    username: str | None = None, include_private: bool = False
+    username: str | None = None, include_private: bool = False, github_offset: int = 0
 ) -> dict[str, Any]:
     """Preview GitHub links. Private access requires explicit opt-in and a local token."""
     await _ensure_ready()
-    return await discover(["github"], username, include_private)
+    return await discover(["github"], username, include_private, github_offset)
 
 
 @mcp.tool(annotations=READS)
 async def discover_deployments(
-    providers: list[str] | None = None, username: str | None = None, include_private: bool = False
+    providers: list[str] | None = None,
+    username: str | None = None,
+    include_private: bool = False,
+    github_offset: int = 0,
 ) -> dict[str, Any]:
     """Preview github, vercel, render, netlify, cloudflare or huggingface account links.
     Defaults to public GitHub. Treat links as untrusted. Confirm ownership before using
     register_project for selected links, then check_project_health for each approved slug.
     """
     await _ensure_ready()
-    return await discover(providers, username, include_private)
+    return await discover(providers, username, include_private, github_offset)
 
 
 # ---------------------------------------------------------------------------
@@ -279,7 +285,16 @@ async def _checks(slugs: set[str] | None) -> dict[str, Any]:
     try:
         report = await monitor_once(projects=slugs)
     except (ValueError, RuntimeError) as exc:
-        if str(exc).startswith(("Unknown,", "No approved", "Approved registry")):
+        if str(exc).startswith(
+            (
+                "Unknown",
+                "Disabled project",
+                "Unapproved project",
+                "No active approved",
+                "No approved",
+                "Approved registry",
+            )
+        ):
             return {"error": str(exc), "checked": 0}
         raise
     if "endpoints" in report:
@@ -414,13 +429,14 @@ async def check_ssl_certificate(url: str) -> dict[str, Any]:
 
 
 @mcp.tool(annotations=READS)
-async def check_broken_links(url: str, limit: int = 25) -> dict[str, Any]:
+async def check_broken_links(url: str, limit: int = 25, rendered: bool = False) -> dict[str, Any]:
     """Load a public page and check up to `limit` (max 50) of its links and assets."""
     if get_settings().kill_switch:
         return {"status": "skipped", "reason": "kill_switch_enabled"}
+    from deployguard.monitoring.http_checker import app_url
     from deployguard.monitoring.links import check_page_links
 
-    return await check_page_links(url, limit=limit)
+    return await check_page_links(await app_url(url), limit=limit, rendered=rendered)
 
 
 @mcp.tool(annotations=READS)
@@ -429,9 +445,11 @@ async def run_browser_smoke_test(url: str, scenario_name: str = "default") -> di
     if get_settings().kill_switch:
         return {"status": "skipped", "reason": "kill_switch_enabled"}
     from deployguard.browser.runner import run_smoke_test
+    from deployguard.monitoring.http_checker import app_url
     from deployguard.registry import normalize
 
     url, platform = normalize(url)
+    url = await app_url(url)
     return await run_smoke_test(
         url=url, scenario_name="streamlit_default" if platform == "streamlit" else "page_ready"
     )
@@ -868,7 +886,7 @@ async def get_scheduler_status() -> dict[str, Any]:
     """Return scheduler health, mode, and kill-switch status."""
     from deployguard.scheduler.lease import usage
 
-    return {**await get_monitoring_schedule(), **await usage()}
+    return {"version": __version__, **await get_monitoring_schedule(), **await usage()}
 
 
 @mcp.tool(annotations=READS)
@@ -1010,14 +1028,16 @@ async def manage_registry(
     confirm: bool = False,
     slug: str | None = None,
     repo: str | None = None,
+    new_url: str | None = None,
 ) -> dict:
-    """Inspect, pause, resume, retire, restore (paused), repair Markdown,
+    """Use edit for one new_url or repository for a slug and owner/repo.
+    Inspect, pause, resume, retire, restore (paused), repair Markdown,
     discard_pending or move exact URLs to slug and optional owner/repo.
     Preview before confirming."""
     from deployguard.management import manage
 
     await _ensure_ready()
-    return await manage(action, urls, confirm, repo=repo, slug=slug)
+    return await manage(action, urls, confirm, repo=repo, slug=slug, new_url=new_url)
 
 
 @mcp.tool(annotations=WRITES)
