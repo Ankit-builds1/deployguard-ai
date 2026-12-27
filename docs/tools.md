@@ -9,7 +9,8 @@ Each tool is available over stdio and authenticated loopback HTTP.
 | `register_project` | Register a new deployment URL (requires confirm=True). |
 | `update_project` | Edit a project. Removing a project and its check history requires explicit confirmation. |
 | `disable_project` | Disable monitoring for a project (requires confirm=True). |
-| `discover_github_deployments` | Discover deployment links from a GitHub profile (registered as pending approval). |
+| `discover_github_deployments` | Preview public or explicitly authorized private GitHub deployment links. |
+| `discover_deployments` | Preview selected hosting accounts and GitHub, including sources, duplicates and provider errors. |
 | `check_project_health` | Run live HTTP and browser checks on a project's endpoints and store the results. |
 | `check_all_projects` | Check approved, enabled links under the shared lock and budget. |
 | `detect_sleep` | Return all deployments currently classified as SLEEPING or WAKING. |

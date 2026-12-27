@@ -1,0 +1,349 @@
+"""Read account inventories from fixed provider APIs. Never visit discovered URLs."""
+
+import asyncio
+import re
+from urllib.parse import urlsplit
+
+import httpx
+from sqlalchemy import select
+
+from deployguard.config.settings import get_settings
+from deployguard.database.models import DeploymentEndpoint, Project
+from deployguard.database.session import get_session
+from deployguard.monitoring.github_discovery import infer_platform
+from deployguard.registry import normalize
+
+HOSTS = {
+    "github": "api.github.com",
+    "vercel": "api.vercel.com",
+    "netlify": "api.netlify.com",
+    "render": "api.render.com",
+    "cloudflare": "api.cloudflare.com",
+    "huggingface": "huggingface.co",
+}
+REPO = re.compile(r"[a-zA-Z0-9-]+/[\w.-]+")
+LINK = re.compile(r'https://[^\s<>"\x27)\]]+')
+MAX_REQUESTS = 500
+
+
+class StopInventory(Exception):
+    pass
+
+
+class Inventory:
+    def __init__(self, provider, token, items, errors):
+        self.provider = provider
+        self.token = token
+        self.items = items
+        self.errors = errors
+        self.requests = 0
+        self.repositories = 0
+
+    def issue(self, reason, scope="account"):
+        self.errors.append({"provider": self.provider, "scope": scope, "reason": reason})
+
+    async def read(self, client, path, params=None, *, scope="account", raw=False, optional=False):
+        if self.requests >= MAX_REQUESTS:
+            raise StopInventory("request limit reached")
+        self.requests += 1
+        headers = {"Accept": "application/vnd.github.raw+json" if raw else "application/json"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        r = await client.get(
+            "https://" + HOSTS[self.provider] + path,
+            params=params,
+            headers=headers,
+            follow_redirects=False,
+        )
+        if optional and r.status_code == 404:
+            return None
+        if (
+            r.status_code in (401, 429)
+            or r.headers.get("x-ratelimit-remaining") == "0"
+            and not r.is_success
+        ):
+            raise StopInventory(f"HTTP {r.status_code} - check access and rate limits")
+        if not r.is_success:
+            if scope == "account":
+                raise StopInventory(f"HTTP {r.status_code}")
+            self.issue(f"HTTP {r.status_code}", scope)
+            return None
+        return r
+
+    def add(self, url, source, repo=None):
+        if not isinstance(url, str) or not url:
+            return
+        try:
+            link, platform = normalize(url)
+        except ValueError:
+            return
+        host = urlsplit(link).hostname or ""
+        if "." not in host or host.endswith((".local", ".internal", ".localhost")):
+            return
+        if any(
+            host == d or host.endswith("." + d)
+            for d in (
+                "github.com",
+                "githubusercontent.com",
+                "shields.io",
+                "pypi.org",
+                "linkedin.com",
+                "youtube.com",
+            )
+        ):
+            return
+        if source == "readme" and not (
+            infer_platform(link)
+            or host.endswith(
+                (
+                    ".netlify.app",
+                    ".pages.dev",
+                    ".up.railway.app",
+                    ".web.app",
+                    ".firebaseapp.com",
+                    ".fly.dev",
+                )
+            )
+        ):
+            return
+        if source == "readme" and (host.startswith("deploy-preview-") or "-git-" in host):
+            return
+        key = f"{self.provider}:{source}"
+        item = self.items.setdefault(
+            link, {"url": link, "platform": platform, "source": key, "sources": [], "repo": None}
+        )
+        if repo and not item["repo"] and REPO.fullmatch(repo):
+            item["repo"] = repo
+        if key not in item["sources"]:
+            item["sources"].append(key)
+
+    async def github(self, client, username, private):
+        if private and not self.token:
+            raise StopInventory("Private discovery requires GITHUB_TOKEN")
+        if not username and not self.token:
+            raise StopInventory("Provide a GitHub username or GITHUB_TOKEN")
+        if username and not re.fullmatch(r"[A-Za-z0-9-]{1,39}", username):
+            raise StopInventory("Invalid GitHub username")
+        authenticated = private or not username
+        path = "/user/repos" if authenticated else f"/users/{username}/repos"
+        opts = (
+            {
+                "visibility": "all" if private else "public",
+                "affiliation": "owner,organization_member,collaborator",
+            }
+            if authenticated
+            else {"type": "owner"}
+        )
+        page = 1
+        while True:
+            r = await self.read(client, path, {**opts, "per_page": 100, "page": page})
+            rows = r.json()
+            for row in rows:
+                repo = row["full_name"]
+                if not REPO.fullmatch(repo) or (row.get("private") and not private):
+                    continue
+                if username and repo.split("/")[0].lower() != username.lower():
+                    continue
+                self.repositories += 1
+                self.add(row.get("homepage"), "homepage", repo)
+                base = "/repos/" + repo
+                if row.get("has_pages"):
+                    pages = await self.read(client, base + "/pages", scope=repo)
+                    if pages:
+                        self.add(pages.json().get("html_url"), "pages", repo)
+                    else:
+                        owner, name = repo.split("/")
+                        suffix = "" if name.lower() == owner.lower() + ".github.io" else name + "/"
+                        self.add(f"https://{owner}.github.io/" + suffix, "pages_hint", repo)
+                readme = await self.read(
+                    client, base + "/readme", scope=repo, raw=True, optional=True
+                )
+                if readme:
+                    for match in LINK.findall(readme.text[:250000]):
+                        self.add(match.rstrip(".,;:"), "readme", repo)
+                deployments = await self.read(
+                    client, base + "/deployments", {"per_page": 30}, scope=repo
+                )
+                if deployments:
+                    seen = set()
+                    for d in deployments.json():
+                        env = str(d.get("environment", "")).lower()
+                        if (
+                            env in seen
+                            or d.get("transient_environment")
+                            or not (
+                                d.get("production_environment")
+                                or env in {"production", "prod", "github-pages"}
+                            )
+                        ):
+                            continue
+                        seen.add(env)
+                        status = await self.read(
+                            client,
+                            base + f"/deployments/{int(d['id'])}/statuses",
+                            {"per_page": 1},
+                            scope=repo,
+                        )
+                        if (
+                            status
+                            and (events := status.json())
+                            and events[0].get("state") == "success"
+                        ):
+                            self.add(events[0].get("environment_url"), "deployment", repo)
+            if "next" not in r.links and len(rows) < 100:
+                break
+            page += 1
+
+    async def hosting(self, client):
+        cfg = get_settings()
+        if not self.token:
+            raise StopInventory(f"Set {self.provider.upper()}_TOKEN in the local profile")
+        provider = self.provider
+        params: dict = {}
+        if provider == "huggingface":
+            identity = await self.read(client, "/api/whoami-v2")
+            params = {"author": identity.json()["name"], "limit": 100}
+        if provider == "cloudflare" and not re.fullmatch(
+            "[A-Za-z0-9_-]+", cfg.cloudflare_account_id
+        ):
+            raise StopInventory("Set CLOUDFLARE_ACCOUNT_ID")
+        paths = {
+            "vercel": "/v9/projects",
+            "render": "/v1/services",
+            "netlify": "/api/v1/sites",
+            "cloudflare": f"/client/v4/accounts/{cfg.cloudflare_account_id}/pages/projects",
+            "huggingface": "/api/spaces",
+        }
+        page = 1
+        while True:
+            if provider == "vercel":
+                params["limit"] = 100
+                if cfg.vercel_team_id:
+                    params["teamId"] = cfg.vercel_team_id
+            elif provider == "render":
+                params["limit"] = 100
+            elif provider in ("netlify", "cloudflare"):
+                params = {"per_page": 50, "page": page}
+            resp = await self.read(client, paths[provider], params)
+            data = resp.json()
+            if provider == "vercel":
+                for project in data["projects"]:
+                    target = (project.get("targets") or {}).get("production") or {}
+                    for alias in target.get("alias") or []:
+                        self.add(alias, "production")
+                nxt = data["pagination"].get("next")
+                if not nxt:
+                    break
+                if params.get("until") == nxt:
+                    raise StopInventory("Repeated pagination cursor")
+                params["until"] = nxt
+            elif provider == "render":
+                for entry in data:
+                    svc = entry["service"]
+                    self.add((svc.get("serviceDetails") or {}).get("url"), "service")
+                if not data or len(data) < 100 and not data[-1].get("cursor"):
+                    break
+                cursor = data[-1].get("cursor")
+                if not cursor or cursor == params.get("cursor"):
+                    raise StopInventory("Missing or repeated cursor")
+                params["cursor"] = cursor
+            elif provider == "netlify":
+                for site in data:
+                    self.add(site.get("ssl_url") or site.get("custom_domain"), "site")
+                if len(data) < 50 and "next" not in resp.links:
+                    break
+            elif provider == "cloudflare":
+                for project in data["result"]:
+                    for domain in project.get("domains") or [project.get("subdomain")]:
+                        self.add(domain, "pages")
+                if page >= data["result_info"]["total_pages"]:
+                    break
+            else:
+                for space in data:
+                    if not space.get("private"):
+                        self.add("https://huggingface.co/spaces/" + space["id"], "space")
+                if "next" not in resp.links:
+                    break
+                # Only consume a cursor. Never send credentials to a supplied next URL.
+                cursor = httpx.URL(resp.links["next"]["url"]).params.get("cursor")
+                if not cursor or cursor == params.get("cursor"):
+                    raise StopInventory("Missing or repeated cursor")
+                params["cursor"] = cursor
+            page += 1
+
+
+async def discover(
+    providers: list[str] | None = None, username: str | None = None, include_private: bool = False
+) -> dict:
+    cfg = get_settings()
+    if cfg.kill_switch:
+        return {"status": "skipped", "reason": "kill_switch_enabled", "items": []}
+    selected = list(dict.fromkeys(providers or ["github"]))
+    if any(p not in HOSTS for p in selected):
+        raise ValueError("Choose from " + ", ".join(HOSTS))
+    items: dict = {}
+    errors: list = []
+    stats = {}
+    for provider in selected:
+        inv = Inventory(provider, getattr(cfg, provider + "_token"), items, errors)
+        try:
+            async with (
+                asyncio.timeout(180),
+                httpx.AsyncClient(timeout=15, trust_env=False) as client,
+            ):
+                if provider == "github":
+                    await inv.github(
+                        client,
+                        username or (None if include_private else cfg.github_username),
+                        include_private,
+                    )
+                else:
+                    await inv.hosting(client)
+        except StopInventory as exc:
+            inv.issue(str(exc))
+        except (
+            httpx.HTTPError,
+            TimeoutError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ) as exc:
+            inv.issue(type(exc).__name__)
+        stats[provider] = {"requests": inv.requests, "repositories": inv.repositories}
+    async with get_session() as session:
+        existing = {
+            ep.url: (p, ep)
+            for p, ep in (
+                await session.execute(select(Project, DeploymentEndpoint).join(DeploymentEndpoint))
+            ).all()
+        }
+        slugs = set((await session.scalars(select(Project.slug))).all())
+    for link, item in sorted(items.items()):
+        pair = existing.get(link)
+        if pair:
+            project, endpoint = pair
+            slug = project.slug
+            item["already_registered"] = bool(project.approved and endpoint.approved)
+            item["paused"] = bool(
+                item["already_registered"] and not (project.enabled and endpoint.enabled)
+            )
+        else:
+            stem = item["repo"] or urlsplit(link).hostname or "app"
+            stem = re.sub("[^a-z0-9]+", "-", stem.lower()).strip("-")[:68] or "app"
+            slug = stem
+            i = 1
+            while slug in slugs:
+                i += 1
+                slug = f"{stem}-{i}"
+            slugs.add(slug)
+            item.update(already_registered=False, paused=False)
+        item["slug"] = slug
+    return {
+        "status": "partial" if errors else "ok",
+        "discovered_count": len(items),
+        "items": list(items.values()),
+        "errors": errors,
+        "stats": stats,
+        "note": "Review ownership before registration. Discovery never probes links.",
+    }

@@ -1,6 +1,6 @@
 [project]
 name = "wakequill"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local MCP server for checking public deployments, diagnosing incidents and verifying recovery."
 readme = "README.md"
 license = "MIT"

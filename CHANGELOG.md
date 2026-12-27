@@ -1,6 +1,12 @@
 # Changes
 
-## Unreleased
+## 0.2.0
+
+- Discover deployments from GitHub and five hosting platforms with the new discover_deployments tool or the discover CLI command.
+- Review normalized candidates before registration. GitHub discovery no longer writes pending records.
+- Opt in to private GitHub repositories and review per-provider errors.
+
+## 0.1.0
 
 - Run the 47 MCP tools with a local SQLite profile. Each new profile starts empty.
 - Install the companion skill from the wheel or source tree.

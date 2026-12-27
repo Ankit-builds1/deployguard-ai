@@ -1,7 +1,7 @@
 <h1 align="center">✦&nbsp; WakeQuill</h1>
 
 <p align="center"><strong>Deployment health checks for MCP clients</strong><br>
-47 tools &nbsp;·&nbsp; 4 resources &nbsp;·&nbsp; 1 companion skill &nbsp;·&nbsp; Python 3.12</p>
+48 tools &nbsp;·&nbsp; 4 resources &nbsp;·&nbsp; 1 companion skill &nbsp;·&nbsp; Python 3.12</p>
 
 <p align="center">
 <a href="https://pypi.org/project/wakequill/">PyPI</a> &nbsp; / &nbsp;
@@ -118,7 +118,7 @@ Restart the client and try **$wakequill list my apps and explain the latest chec
 
 ## Upgrading from DeployGuard AI
 
-WakeQuill preserves the existing `~/.deployguard` profile, `DEPLOYGUARD_*` settings and legacy command aliases. Replace the previous client entry to avoid starting two copies. The package exposes 47 tools, four resources and one demo prompt.
+WakeQuill preserves the existing `~/.deployguard` profile, `DEPLOYGUARD_*` settings and legacy command aliases. Replace the previous client entry to avoid starting two copies. The package exposes 48 tools, four resources and one demo prompt.
 
 ## How a check works
 
@@ -143,6 +143,50 @@ flowchart LR
 | Recover a sleeping app | `plan_recovery` | `recover_project`, `verify_recovery` |
 | Prepare for a demo | `schedule_demo_readiness` | `get_scheduler_status` |
 | Review reliability | `get_reliability_report` | `get_performance_report`, `get_failure_risk` |
+
+## Discover your deployments
+
+WakeQuill 0.2 adds account discovery directly to the MCP server and CLI. No other MCP server is required. For an existing uvx setup, refresh the tool with `uvx --refresh-package wakequill --python 3.12 wakequill status` and restart the client. For a persistent installation, run `uv tool upgrade wakequill`.
+
+> $wakequill Find my deployments on GitHub, Render and Vercel. Include private repositories I have granted access to. Group duplicates and show the source of each URL. Ask me which links to register, then check those projects once without recovery.
+
+For public GitHub repositories, supply a username. To include private repositories or hosting accounts, put the relevant credentials in `~/.deployguard/.env` or your process environment. Restart the MCP client after changing settings. Never paste tokens into a prompt.
+
+| Source | Settings | What WakeQuill reads |
+| --- | --- | --- |
+| GitHub | `GITHUB_USERNAME` or `GITHUB_TOKEN` | Repository homepages, Pages, known hosting links in READMEs and recent production deployments |
+| Vercel | `VERCEL_TOKEN`, optional `VERCEL_TEAM_ID` | Production aliases in the selected scope |
+| Render | `RENDER_TOKEN` | Public service URLs |
+| Netlify | `NETLIFY_TOKEN` | Site HTTPS URLs |
+| Cloudflare Pages | `CLOUDFLARE_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Pages project domains |
+| Hugging Face | `HUGGINGFACE_TOKEN` | Public Spaces under the authenticated user |
+
+Use read-only access where available. GitHub needs access to the selected repositories and permission to read metadata, contents, Pages and deployments for the corresponding sources. With private discovery enabled, omit the username to include accessible organizations or supply a username to filter by owner.
+
+### Command line
+
+Run discovery in a private working directory. The optional output file contains new candidates only. WakeQuill will not overwrite an existing file.
+
+```sh
+uvx --python 3.12 wakequill discover --username YOUR_GITHUB_NAME --output public.json
+```
+
+For private GitHub and selected hosting accounts, choose the providers you configured.
+
+```sh
+uvx --python 3.12 wakequill discover --include-private --providers github,vercel,render,netlify,cloudflare,huggingface --output review.json
+```
+
+Review the JSON before import. Remove third-party links, obsolete sites and previews. A README mention alone does not establish ownership. Registration accepts up to 20 endpoints per profile by default. Use the slug of a selected project for a single check, or omit `--slug` to check all enabled projects.
+
+```sh
+uvx --python 3.12 wakequill import-links review.json --confirm
+uvx --python 3.12 wakequill monitor-once --slug YOUR_SLUG
+```
+
+**Coverage and privacy.** Discovery never contacts candidate sites. Results can include private repository names and public URLs from private repositories. MCP results are visible to your AI client. Use the CLI if you want to review them locally. Only public HTTPS deployments can be monitored. Provider credentials are never forwarded to apps.
+
+Discovery follows account pagination with a limit of 500 requests and 180 seconds per provider. GitHub examines the first 250,000 README characters and the latest 30 deployment records per repository. It checks the latest status of the newest production deployment per environment. Missing permissions, rate limits or timeouts can yield partial results. Review the errors and provider counts. Undocumented URLs and other hosting accounts may require manual registration.
 
 ## Use your own links
 

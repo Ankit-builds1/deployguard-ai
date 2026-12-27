@@ -39,6 +39,13 @@ class Settings(BaseSettings):
     # GitHub & Hugging Face
     github_token: str | None = Field(default=None, alias="GITHUB_TOKEN")
     github_username: str = Field(default="", alias="GITHUB_USERNAME")
+    vercel_token: str | None = Field(default=None, alias="VERCEL_TOKEN")
+    render_token: str | None = Field(default=None, alias="RENDER_TOKEN")
+    netlify_token: str | None = Field(default=None, alias="NETLIFY_TOKEN")
+    cloudflare_token: str | None = Field(default=None, alias="CLOUDFLARE_TOKEN")
+    huggingface_token: str | None = Field(default=None, alias="HUGGINGFACE_TOKEN")
+    vercel_team_id: str = Field(default="", alias="VERCEL_TEAM_ID")
+    cloudflare_account_id: str = Field(default="", alias="CLOUDFLARE_ACCOUNT_ID")
     # AI Providers
     ai_provider_priority: str = Field(
         default="deterministic",

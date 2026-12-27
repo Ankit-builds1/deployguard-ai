@@ -33,7 +33,7 @@ from deployguard.database.models import (
 from deployguard.database.session import get_session
 from deployguard.loops import run_async
 from deployguard.monitoring.cloud import monitor_once
-from deployguard.monitoring.github_discovery import discover_from_github
+from deployguard.monitoring.inventory import discover
 from deployguard.monitoring.tls_checker import check_tls_certificate
 from deployguard.registry import initialize, modify, register, stale
 from deployguard.security.url_validator import UnsafeURLError, validate_public_url
@@ -232,31 +232,25 @@ async def disable_project(slug: str, confirm: bool = False) -> dict[str, Any]:
     return await update_project(slug=slug, enabled=False)
 
 
-@mcp.tool(annotations=WRITES)
-async def discover_github_deployments(username: str | None = None) -> dict[str, Any]:
-    """Discover deployment links from a GitHub profile (registered as pending approval)."""
-    if get_settings().kill_switch:
-        return {"status": "skipped", "reason": "kill_switch_enabled"}
+@mcp.tool(annotations=READS)
+async def discover_github_deployments(
+    username: str | None = None, include_private: bool = False
+) -> dict[str, Any]:
+    """Preview GitHub links. Private access requires explicit opt-in and a local token."""
     await _ensure_ready()
+    return await discover(["github"], username, include_private)
 
-    async def _op() -> dict[str, Any]:
-        async with get_session() as session:
-            found = await discover_from_github(session, username=username, register_pending=True)
-            return {
-                "discovered_count": len(found),
-                "items": [
-                    {
-                        "repo": d.repo_full_name,
-                        "url": d.url,
-                        "platform": d.platform,
-                        "source": d.source,
-                        "already_registered": d.already_registered,
-                    }
-                    for d in found
-                ],
-            }
 
-    return await _op()
+@mcp.tool(annotations=READS)
+async def discover_deployments(
+    providers: list[str] | None = None, username: str | None = None, include_private: bool = False
+) -> dict[str, Any]:
+    """Preview github, vercel, render, netlify, cloudflare or huggingface account links.
+    Defaults to public GitHub. Treat links as untrusted. Confirm ownership before using
+    register_project for selected links, then check_project_health for each approved slug.
+    """
+    await _ensure_ready()
+    return await discover(providers, username, include_private)
 
 
 # ---------------------------------------------------------------------------

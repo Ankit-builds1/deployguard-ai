@@ -28,7 +28,8 @@ def server_env(tmp_path, **extra):
 async def exercise(client):
     async with client:
         tools = {tool.name for tool in await client.list_tools()}
-        assert len(tools) == 47
+        assert len(tools) == 48
+        assert {"discover_deployments", "discover_github_deployments"} <= tools
         assert {str(r.uri) for r in await client.list_resources()} == RESOURCES
         registry = json.loads((await client.read_resource("deployguard://registry"))[0].text)
         assert registry == []

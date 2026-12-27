@@ -64,6 +64,42 @@ def status():
 
 
 @app.command()
+def discover(
+    username: str | None = None,
+    providers: str = "github",
+    include_private: bool = False,
+    output: Path | None = None,
+):
+    """Preview comma-separated account sources. Optionally write a reviewable import file."""
+    from deployguard.monitoring.inventory import discover as inventory
+
+    sources = [p.strip().lower() for p in providers.split(",")]
+    result = run(lambda: inventory(sources, username, include_private))
+    if output and result.get("items"):
+        rows = [
+            {"slug": item["slug"], "url": item["url"], "github_repo": item["repo"]}
+            for item in result["items"]
+            if not item["already_registered"]
+        ]
+        if rows:
+            import os
+
+            try:
+                with os.fdopen(
+                    os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600),
+                    "w",
+                    encoding="utf8",
+                ) as f:
+                    json.dump(rows, f, indent=2)
+            except OSError as exc:
+                raise typer.BadParameter("Choose a new writable file") from exc
+            result["exported"] = len(rows)
+    emit(result)
+    if result["status"] != "ok":
+        raise typer.Exit(1)
+
+
+@app.command()
 def import_links(path: Path = typer.Argument(exists=True, dir_okay=False), confirm: bool = False):
     """Import a JSON array of {slug, url, name?, github_repo?} in one transaction."""
     if not confirm:
