@@ -1,0 +1,4 @@
+interface:
+  display_name: "WakeQuill"
+  short_description: "Check deployments and investigate incidents"
+  default_prompt: "Use $wakequill to check my registered apps and explain any failures."

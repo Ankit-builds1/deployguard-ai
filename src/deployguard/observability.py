@@ -1,4 +1,4 @@
-"""Prometheus metrics and OpenTelemetry tracing setup for DeployGuard AI."""
+"""Prometheus metrics and OpenTelemetry tracing setup for WakeQuill."""
 
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
@@ -27,7 +27,7 @@ RECOVERY_ATTEMPTS_TOTAL = Counter(
 _tracer_initialized = False
 
 
-def init_tracing(service_name: str = "deployguard-ai") -> trace.Tracer:
+def init_tracing(service_name: str = "wakequill") -> trace.Tracer:
     """Initialize OpenTelemetry TracerProvider once."""
     global _tracer_initialized
     if not _tracer_initialized:

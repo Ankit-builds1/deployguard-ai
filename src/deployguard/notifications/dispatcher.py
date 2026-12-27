@@ -148,7 +148,7 @@ async def send_notification(
                         settings.smtp_user,
                         settings.smtp_password,
                         settings.alert_email_to,
-                        f"[DeployGuard {severity.upper()}] {safe_title}",
+                        f"[WakeQuill {severity.upper()}] {safe_title}",
                         safe_body,
                     )
                     delivery_status = "sent"

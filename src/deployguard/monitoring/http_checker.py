@@ -99,7 +99,7 @@ async def probe_endpoint(
         client = httpx.AsyncClient(
             follow_redirects=False,
             timeout=httpx.Timeout(timeout),
-            headers={"User-Agent": "DeployGuard-AI/0.1"},
+            headers={"User-Agent": "WakeQuill/0.1"},
         )
 
     try:
@@ -343,7 +343,7 @@ async def check_all_endpoints(
     async with httpx.AsyncClient(
         follow_redirects=False,
         timeout=httpx.Timeout(settings.http_timeout_seconds),
-        headers={"User-Agent": "DeployGuard-AI/0.1"},
+        headers={"User-Agent": "WakeQuill/0.1"},
     ) as client:
 
         async def _worker(ep: DeploymentEndpoint) -> None:

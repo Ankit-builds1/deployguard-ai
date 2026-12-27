@@ -25,7 +25,7 @@ Each tool is available over stdio and authenticated loopback HTTP.
 | `get_recovery_history` | Return recent recovery attempts and their outcomes. |
 | `get_monitoring_schedule` | Get current monitoring schedule mode, timezone, and kill-switch status. |
 | `set_monitoring_schedule` | Configure the routine interval. Cost saving doubles the requested interval. |
-| `schedule_demo_readiness` | Schedule one check during the demo window. Requires deployguard watch. |
+| `schedule_demo_readiness` | Schedule one check during the demo window. Requires wakequill watch. |
 | `pause_monitoring` | Pause scheduled monitoring for a project. |
 | `resume_monitoring` | Resume scheduled monitoring for a project. |
 | `diagnose_incident` | Run evidence-grounded diagnosis for a project using AI fallback or deterministic rules. |

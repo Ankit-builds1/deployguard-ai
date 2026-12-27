@@ -79,7 +79,7 @@ async def discover_from_github(
     target_user = username or settings.github_username
     if not re.fullmatch(r"[a-zA-Z0-9-]{1,39}", target_user):
         raise ValueError("Provide a GitHub username")
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "DeployGuard-AI/0.1"}
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "WakeQuill/0.1"}
     if settings.github_token and "placeholder" not in settings.github_token:
         headers["Authorization"] = f"Bearer {settings.github_token}"
 

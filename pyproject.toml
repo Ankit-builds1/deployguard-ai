@@ -1,9 +1,11 @@
 [project]
-name = "deployguard-ai"
+name = "wakequill"
 version = "0.1.0"
 description = "Local MCP server for checking public deployments, diagnosing incidents and verifying recovery."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["mcp", "monitoring", "playwright", "agent-skills"]
 requires-python = ">=3.12,<3.13"
 authors = [{ name = "Ankit Dash" }]
 dependencies = [
@@ -28,7 +30,13 @@ dependencies = [
     "typer>=0.15.0",
 ]
 
+[project.urls]
+Repository = "https://github.com/Ankit-builds1/wakequill"
+Documentation = "https://github.com/Ankit-builds1/wakequill#readme"
+Issues = "https://github.com/Ankit-builds1/wakequill/issues"
+
 [project.scripts]
+wakequill = "deployguard.cli:app"
 deployguard = "deployguard.cli:app"
 deployguard-mcp = "deployguard.mcp.server:main"
 
@@ -52,7 +60,7 @@ build-backend = "hatchling.build"
 packages = ["src/deployguard"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"skills/deployguard" = "deployguard/skill"
+"skills/wakequill" = "deployguard/skill"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

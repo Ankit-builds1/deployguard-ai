@@ -1,86 +1,97 @@
-# DeployGuard AI
+# WakeQuill
 
-[![CI](https://github.com/Ankit-builds1/deployguard-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/Ankit-builds1/deployguard-ai/actions/workflows/ci.yml)
-![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB)
-[![MIT license](https://img.shields.io/badge/License-MIT-276749)](LICENSE)
+**Deployment monitoring for AI assistants**  ·  Python 3.12  ·  [MIT license](https://github.com/Ankit-builds1/wakequill/blob/main/LICENSE)  ·  [CI results](https://github.com/Ankit-builds1/wakequill/actions/workflows/ci.yml)
 
-**Check whether a deployed app actually loads, investigate failures and verify recovery from your MCP client.**
+Ask your assistant whether your apps actually load. WakeQuill checks rendered pages, records incidents and verifies recovery. It runs locally with SQLite and Chromium. Each installation starts with an empty registry. No hosting account or AI key is required.
 
-DeployGuard runs on your machine. It gives your assistant [47 MCP tools](docs/tools.md), four resources and a [companion skill](skills/deployguard/SKILL.md). Each profile starts empty. SQLite stores your links and check history locally. No hosted DeployGuard service or AI API key is required.
+[Install](#install-without-cloning) · [MCP setup](#connect-your-mcp-client) · [Install the skill](#install-the-skill) · [47 tools](https://github.com/Ankit-builds1/wakequill/blob/main/docs/tools.md) · [Operations](https://github.com/Ankit-builds1/wakequill/blob/main/docs/operations.md)
 
-[Quick start](#quick-start) · [Client setup](#connect-your-client) · [Tool catalog](docs/tools.md) · [Operations](docs/operations.md) · [Security](SECURITY.md)
+> Check my demo site. Tell me which page loaded, what failed and when you checked it. Ask before waking a sleeping app.
 
-## What does a health check tell you?
+## Install without cloning
 
-> Check my demo site. If it fails, show me what you observed before attempting recovery.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once. Choose either the temporary or persistent installation. Both use the same [versioned wheel](https://github.com/Ankit-builds1/wakequill/releases/tag/v0.1.0).
 
-A server can return HTTP 200 while the browser displays a loading screen. DeployGuard checks the rendered page or the provider’s runtime state before marking a deployment healthy.
-
-| Example observation | What to do next |
-| --- | --- |
-| The page rendered and the expected text appeared | Report which journey passed and when. |
-| Chromium could not verify the page | Treat the result as inconclusive. Check the browser installation and retry. |
-| A supported app is asleep | Preview the recovery plan and review the proposed action. |
-| The provider rate limit was reached | Wait for the scheduled backoff. Avoid repeated checks. |
-
-## Quick start
-
-Install [uv](https://docs.astral.sh/uv/) and Git. The locked environment uses Python 3.12.
+### Run with uvx
 
 ```sh
-git clone https://github.com/Ankit-builds1/deployguard-ai.git
-cd deployguard-ai
-uv sync --frozen
-uv run --frozen deployguard init-db
-uv run --frozen deployguard install-browser
-uv run --frozen deployguard status
+uvx --python 3.12 --from https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl wakequill install-browser
+uvx --python 3.12 --from https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl wakequill status
 ```
 
-The browser command downloads Chromium. On Linux you may also need `uv run playwright install --with-deps chromium` for system libraries.
+The first command downloads Chromium. The second creates your profile and reports the last run. A new profile shows zero cycles.
 
-To build a wheel, run `uv build`. From the resulting `dist` directory, run `uv tool install --python 3.12 ./deployguard_ai-0.1.0-py3-none-any.whl`, then `deployguard init-db` and `deployguard install-browser`. For temporary use, run `uvx --python 3.12 --from /absolute/path/to/deployguard_ai-0.1.0-py3-none-any.whl deployguard-mcp`. No public package release is required.
+### Install once for shorter commands
 
-## Connect your client
+```sh
+uv tool install --python 3.12 https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl
+wakequill install-browser
+wakequill status
+```
 
-Use the absolute path to `.venv/bin/deployguard-mcp` on Linux or macOS, or `.venv/Scripts/deployguard-mcp.exe` on Windows. For a tool installation, find the executable under `uv tool dir --bin`. Replace the sample paths below. Forward slashes work on Windows.
+If the command is missing, run `uv tool update-shell` and restart the terminal. On Linux you may also need Playwright’s Chromium system libraries.
 
-For Claude Desktop, Cursor or Gemini CLI, merge this entry into the client’s MCP configuration.
+## Connect your MCP client
+
+For a persistent installation, use `wakequill` as the command and `serve-mcp` as its argument. For temporary use, replace the command with `uvx` and use these arguments in order.
+
+```json
+["--python", "3.12", "--from", "https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl", "wakequill", "serve-mcp"]
+```
+
+**Codex** · Add this entry to your TOML configuration.
+
+```toml
+[mcp_servers.wakequill]
+command = "wakequill"
+args = ["serve-mcp"]
+tool_timeout_sec = 900
+```
+
+**Claude Desktop, Cursor and Gemini CLI** · Merge this entry into your MCP configuration.
 
 ```json
 {
   "mcpServers": {
-    "deployguard": {
-      "command": "/absolute/path/to/deployguard-mcp",
-      "args": []
+    "wakequill": {
+      "command": "wakequill",
+      "args": ["serve-mcp"]
     }
   }
 }
 ```
 
-For VS Code, use this MCP configuration.
+**VS Code** · Use a `servers` entry in your MCP configuration.
 
 ```json
 {
   "servers": {
-    "deployguard": {
+    "wakequill": {
       "type": "stdio",
-      "command": "/absolute/path/to/deployguard-mcp"
+      "command": "wakequill",
+      "args": ["serve-mcp"]
     }
   }
 }
 ```
 
-For Codex, add this entry to your TOML configuration.
+Restart your client. Ask it to list WakeQuill projects. Expect an empty list on first use. If a desktop client cannot find the executable, supply its absolute path from `uv tool dir --bin`.
 
-```toml
-[mcp_servers.deployguard]
-command = "/absolute/path/to/deployguard-mcp"
-tool_timeout_sec = 900
+## Install the skill
+
+The [companion skill](https://github.com/Ankit-builds1/wakequill/blob/main/skills/wakequill/SKILL.md) guides your assistant through registration, evidence gathering and recovery approval. Connect the MCP server separately.
+
+```sh
+uvx --python 3.12 --from https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl wakequill install-skill
 ```
 
-Restart the client and ask it to list DeployGuard projects. Expect an empty list. The server also provides four resources and a demo preparation prompt.
+With a persistent installation, use `wakequill install-skill`. The default destination is `~/.agents/skills/wakequill`. For another skills directory, pass its parent explicitly, for example `wakequill install-skill ~/.claude/skills`. The installer refuses to overwrite existing files.
 
-For clients that support skills, copy [skills/deployguard](skills/deployguard/SKILL.md) into your skills directory or run `uv run --frozen deployguard install-skill ~/.agents/skills` with the directory of your choice. The skill guides tool selection and approval. Connect the MCP server separately.
+Restart the client and try **$wakequill list my apps and explain the latest check**.
+
+## Upgrading from DeployGuard AI
+
+WakeQuill preserves the existing `~/.deployguard` profile, `DEPLOYGUARD_*` settings and legacy command aliases. Replace the previous client entry to avoid starting two copies. The package exposes 47 tools, four resources and one demo prompt.
 
 ## How a check works
 
@@ -121,19 +132,19 @@ To import multiple links, save a JSON array in a private file named `links.json`
 ]
 ```
 
-Review the file first. From a source checkout, prefix these commands with `uv run --frozen`.
+Review the file first. These commands assume a persistent installation. For a source checkout, prefix each command with `uv run --frozen`.
 
 ```sh
-deployguard import-links links.json --confirm
-deployguard monitor-once --slug site
-deployguard status
+wakequill import-links links.json --confirm
+wakequill monitor-once --slug site
+wakequill status
 ```
 
 Use `update_project` to change a name, priority or enabled state. Register another link with the same slug to add an endpoint. Removing a project with `remove=true` and `confirm=true` deletes its endpoint history. Job summaries, notifications, backups and audit records have separate retention. Discovered GitHub candidates require explicit registration.
 
 ## Run scheduled checks
 
-Run `deployguard watch` in a separate terminal to execute saved schedules. Keep the process running through any demo window. Run `deployguard status` to inspect its heartbeat, monthly usage and latest result.
+Run `wakequill watch` in a separate terminal to execute saved schedules. Keep the process running through any demo window. Run `wakequill status` to inspect its heartbeat, monthly usage and latest result.
 
 | Default | Behavior |
 | --- | --- |
@@ -144,7 +155,7 @@ Run `deployguard watch` in a separate terminal to execute saved schedules. Keep 
 | Notifications | Opt in with `--notify` after configuring a channel. |
 | Diagnosis | Local rules. External AI providers are optional. |
 
-Only check public deployments you own or have permission to test. Enabling alerts or external model providers can send data outside your machine. Keep credentials in the private profile and review the [operations guide](docs/operations.md) before enabling live recovery.
+Only check public deployments you own or have permission to test. Enabling alerts or external model providers can send data outside your machine. Keep credentials in the private profile and review the [operations guide](https://github.com/Ankit-builds1/wakequill/blob/main/docs/operations.md) before enabling live recovery.
 
 ## Understand the results
 
@@ -153,4 +164,4 @@ Only check public deployments you own or have permission to test. Enabling alert
 - Reliability and performance use nearest-rank latency percentiles. Open incidents count even if they started before the report window. Risk scores use rules. Provider bills are unavailable.
 - A completed check can find a down app. Inspect the returned states. A nonzero CLI exit can indicate an incomplete check, skipped cycle or failed alert.
 
-Read the [operations guide](docs/operations.md) before enabling alerts or live recovery. See also [security](SECURITY.md), [contributing](CONTRIBUTING.md), [changes](CHANGELOG.md) and the [MIT license](LICENSE).
+Read the [operations guide](https://github.com/Ankit-builds1/wakequill/blob/main/docs/operations.md) before enabling alerts or live recovery. See also [security](https://github.com/Ankit-builds1/wakequill/blob/main/SECURITY.md), [contributing](https://github.com/Ankit-builds1/wakequill/blob/main/CONTRIBUTING.md), [changes](https://github.com/Ankit-builds1/wakequill/blob/main/CHANGELOG.md) and the [MIT license](https://github.com/Ankit-builds1/wakequill/blob/main/LICENSE).

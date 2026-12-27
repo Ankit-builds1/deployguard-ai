@@ -30,16 +30,16 @@ jobs:
       - run: uv run --frozen mypy src
       - run: uv run --frozen bandit -r src -q
       - run: uv run --frozen playwright install --with-deps chromium
-      - run: uv run --frozen pytest --cov=deployguard --cov-report=term-missing
+      - run: uv run --frozen pytest --cov=wakequill --cov-report=term-missing
       - run: uv build
       - name: Verify isolated wheel installation
         shell: bash
         run: |
           export DEPLOYGUARD_HOME="$(python -c 'import tempfile; print(tempfile.mkdtemp())')"
           wheel=$(python -c 'import pathlib; print(next(pathlib.Path("dist").glob("*.whl")).resolve())')
-          uvx --python 3.12 --from "$wheel" deployguard init-db
-          uvx --python 3.12 --from "$wheel" deployguard install-skill skills-test
-          test -s skills-test/deployguard/SKILL.md
+          uvx --python 3.12 --from "$wheel" wakequill init-db
+          uvx --python 3.12 --from "$wheel" wakequill install-skill skills-test
+          test -s skills-test/wakequill/SKILL.md
       - name: Audit runtime dependencies
         if: runner.os == 'Linux'
         run: |

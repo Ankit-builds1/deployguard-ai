@@ -147,7 +147,7 @@ def test_command_line(tmp_path):
     connection.close()
     run("prune", "--confirm")
     run("install-skill", str(tmp_path / "skills"))
-    assert (tmp_path / "skills/deployguard/SKILL.md").exists()
+    assert (tmp_path / "skills/wakequill/SKILL.md").exists()
 
 
 async def test_channel_selection(monkeypatch):

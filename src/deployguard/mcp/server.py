@@ -1,4 +1,4 @@
-"""Standards-compliant FastMCP server for DeployGuard AI.
+"""Standards-compliant FastMCP server for WakeQuill.
 
 Supports local STDIO and Streamable HTTP transports, typed tools across
 project management, monitoring, recovery, scheduling, intelligence, analytics,
@@ -38,7 +38,7 @@ from deployguard.monitoring.tls_checker import check_tls_certificate
 from deployguard.registry import initialize, modify, register, stale
 from deployguard.security.url_validator import UnsafeURLError, validate_public_url
 
-mcp = FastMCP("DeployGuard AI")
+mcp = FastMCP("WakeQuill")
 
 # Clients can use these hints to ask before a tool stores data, alerts someone or wakes an app.
 READS = ToolAnnotations(read_only_hint=True)
@@ -936,7 +936,7 @@ async def send_test_notification(channel: str = "log") -> dict[str, Any]:
     return await send_notification(
         channel=channel,
         severity="info",
-        title="DeployGuard AI Test Notification",
+        title="WakeQuill Test Notification",
         body="This is a test notification.",
         respect_quiet_hours=False,
         dedup_key="test-notification",

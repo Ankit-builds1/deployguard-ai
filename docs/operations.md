@@ -1,10 +1,10 @@
-# Running DeployGuard locally
+# Running WakeQuill locally
 
 From a source checkout, prefix CLI commands with `uv run --frozen`.
 
 ## Monitoring and recovery
 
-`deployguard watch` runs in the foreground. It polls every minute until stopped. Keep it running for routine checks and one-time demo windows. A sleeping computer misses checks. Use `get_scheduler_status` to inspect the recent heartbeat and last run. Processes sharing a profile use a local worker lock. Use a local disk.
+`wakequill watch` runs in the foreground. It polls every minute until stopped. Keep it running for routine checks and one-time demo windows. A sleeping computer misses checks. Use `get_scheduler_status` to inspect the recent heartbeat and last run. Processes sharing a profile use a local worker lock. Use a local disk.
 
 The default limit is 20 registered endpoints and 1,000 worker cycles per UTC month. Platform minimum intervals and a 24-hour rate-limit backoff apply to routine checks. Manual health checks consume the same cycle budget. Separate TLS, link and browser diagnostics do not update stored health.
 
@@ -32,10 +32,10 @@ Use `configs/dependencies.yaml` for additional project and service relationships
 
 ## Backups and retention
 
-1. Use `deployguard backup snapshot.db` for a checked SQLite snapshot. Save the matching configs separately. Protect credentials and backups. Stop writers before copying the full profile.
+1. Use `wakequill backup snapshot.db` for a checked SQLite snapshot. Save the matching configs separately. Protect credentials and backups. Stop writers before copying the full profile.
 2. Restore into a new profile. Run `init-db` there, stop processes, replace `data/deployguard.db` with the snapshot and restore the matching configs. Run `status`, `list_projects` and `check_configuration_drift` before enabling the watcher. Keep the original profile until verification succeeds.
-3. Run `deployguard prune --confirm` to remove expired checks, completed jobs, resolved incidents, notifications and audit history. The default retention is 90 days. The current UTC month and open incidents are preserved. Review screenshots and external backups separately.
+3. Run `wakequill prune --confirm` to remove expired checks, completed jobs, resolved incidents, notifications and audit history. The default retention is 90 days. The current UTC month and open incidents are preserved. Review screenshots and external backups separately.
 
 ## Optional local HTTP
 
-Set a random `MCP_AUTH_TOKEN` of at least 16 characters and run `deployguard serve-mcp --transport http`. Connect to `http://127.0.0.1:8001/mcp` using the bearer token. Keep this single-user server on loopback. To inspect cycle traces set `DEPLOYGUARD_TRACE_STDERR=1`. Job summaries persist across restarts.
+Set a random `MCP_AUTH_TOKEN` of at least 16 characters and run `wakequill serve-mcp --transport http`. Connect to `http://127.0.0.1:8001/mcp` using the bearer token. Keep this single-user server on loopback. To inspect cycle traces set `DEPLOYGUARD_TRACE_STDERR=1`. Job summaries persist across restarts.

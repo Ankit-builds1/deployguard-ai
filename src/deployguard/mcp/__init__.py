@@ -1,1 +1,1 @@
-"""FastMCP server package for DeployGuard AI."""
+"""FastMCP server package for WakeQuill."""

@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Centralized settings for DeployGuard AI."""
+    """Centralized settings for WakeQuill."""
 
     model_config = SettingsConfigDict(
         env_file=None,

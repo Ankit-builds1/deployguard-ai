@@ -268,7 +268,7 @@ async def _execute(
                     await send_notification(
                         channel,
                         "critical" if states["DOWN"] else "warning",
-                        "DeployGuard demo readiness" if readiness else "DeployGuard status update",
+                        "WakeQuill demo readiness" if readiness else "WakeQuill status update",
                         "\n".join(alerts.values())[:3500],
                         f"demo:{min(ids)}" if readiness else f"cloud:{digest}",
                         cooldown_minutes=1380 if mode == "cloud" else 60,

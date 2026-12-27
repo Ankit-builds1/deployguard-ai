@@ -1,4 +1,4 @@
-"""Normalized SQLAlchemy 2.0 database models for DeployGuard AI.
+"""Normalized SQLAlchemy 2.0 database models for WakeQuill.
 
 Local SQLite profile schema.
 """

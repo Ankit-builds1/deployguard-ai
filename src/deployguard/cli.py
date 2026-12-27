@@ -18,7 +18,7 @@ from deployguard.database import models as db
 from deployguard.database.session import get_session
 from deployguard.registry import initialize, profile_lock, register
 
-app = typer.Typer(no_args_is_help=True, help="Manage your local DeployGuard profile.")
+app = typer.Typer(no_args_is_help=True, help="Manage your local WakeQuill profile.")
 
 
 def emit(data):
@@ -137,12 +137,12 @@ def install_browser():
 
 
 @app.command()
-def install_skill(directory: Path):
+def install_skill(directory: Path = typer.Argument(Path.home() / ".agents/skills")):
     """Copy the included skill under a client's skills directory without overwriting it."""
     src = Path(__file__).resolve().parent / "skill"
     if not src.exists():
-        src = Path(__file__).resolve().parents[2] / "skills/deployguard"
-    target = directory.expanduser() / "deployguard"
+        src = Path(__file__).resolve().parents[2] / "skills/wakequill"
+    target = directory.expanduser() / "wakequill"
     if target.exists():
         raise typer.BadParameter(f"Already installed at {target}")
     shutil.copytree(src, target)

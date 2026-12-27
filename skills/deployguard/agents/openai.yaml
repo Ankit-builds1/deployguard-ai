@@ -1,4 +1,0 @@
-interface:
-  display_name: "DeployGuard"
-  short_description: "Check deployments and investigate incidents"
-  default_prompt: "Use $deployguard to check my registered apps and explain any failures."

@@ -1,4 +1,4 @@
-"""DeployGuard AI - Autonomous Deployment Monitoring & Observability."""
+"""WakeQuill - Autonomous Deployment Monitoring & Observability."""
 
 import logging
 

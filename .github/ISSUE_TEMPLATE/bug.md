@@ -7,6 +7,6 @@ about: Report an unexpected result with a sanitized example
 
 ## Steps with synthetic data
 
-## OS, Python, DeployGuard and MCP client versions
+## OS, Python, WakeQuill and MCP client versions
 
 Omit secrets, private URLs, screenshots and profile files. Report sensitive issues privately.
