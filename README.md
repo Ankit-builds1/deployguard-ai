@@ -1,27 +1,54 @@
-# WakeQuill
+<h1 align="center">✦&nbsp; WakeQuill</h1>
 
-**Deployment monitoring for AI assistants**  ·  Python 3.12  ·  [MIT license](https://github.com/Ankit-builds1/wakequill/blob/main/LICENSE)  ·  [CI results](https://github.com/Ankit-builds1/wakequill/actions/workflows/ci.yml)
+<p align="center"><strong>Deployment health checks for MCP clients</strong><br>
+47 tools &nbsp;·&nbsp; 4 resources &nbsp;·&nbsp; 1 companion skill &nbsp;·&nbsp; Python 3.12</p>
 
-Ask your assistant whether your apps actually load. WakeQuill checks rendered pages, records incidents and verifies recovery. It runs locally with SQLite and Chromium. Each installation starts with an empty registry. No hosting account or AI key is required.
+<p align="center">
+<a href="#quick-start">Quick start</a> &nbsp; / &nbsp;
+<a href="#connect-your-mcp-client">Client setup</a> &nbsp; / &nbsp;
+<a href="#install-the-skill">Skill</a> &nbsp; / &nbsp;
+<a href="docs/tools.md">Tool reference</a> &nbsp; / &nbsp;
+<a href="docs/operations.md">Operations</a> &nbsp; / &nbsp;
+<a href="LICENSE">MIT license</a>
+</p>
 
-[Install](#install-without-cloning) · [MCP setup](#connect-your-mcp-client) · [Install the skill](#install-the-skill) · [47 tools](https://github.com/Ankit-builds1/wakequill/blob/main/docs/tools.md) · [Operations](https://github.com/Ankit-builds1/wakequill/blob/main/docs/operations.md)
+---
 
-> Check my demo site. Tell me which page loaded, what failed and when you checked it. Ask before waking a sleeping app.
+> **“Is my demo ready?”** Check the site, verify that the page renders and tell me which step failed. Ask before waking a sleeping app.
 
-## Install without cloning
+WakeQuill lets your assistant check public deployments from your own computer. It records observations in SQLite, runs browser checks in Chromium and keeps a history of incidents and recovery attempts. You can start with one https://github.com/Ankit-builds1/wakequill. No hosted server, cloud database or AI key is required.
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once. Choose either the temporary or persistent installation. Both use the same [versioned wheel](https://github.com/Ankit-builds1/wakequill/releases/tag/v0.1.0).
+## Quick start
 
-### Run with uvx
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/). These commands use the [GitHub release](https://github.com/Ankit-builds1/wakequill/releases/tag/v0.1.0) directly. You can run them from any directory.
+
+**1. Prepare the browser and check your profile**
 
 ```sh
 uvx --python 3.12 --from https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl wakequill install-browser
 uvx --python 3.12 --from https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl wakequill status
 ```
 
-The first command downloads Chromium. The second creates your profile and reports the last run. A new profile shows zero cycles.
+A new profile shows zero cycles. On Linux, Chromium may also require system libraries.
 
-### Install once for shorter commands
+**2. Start the MCP server**
+
+```sh
+uvx --python 3.12 --from https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl wakequill serve-mcp
+```
+
+The server waits for an MCP client over standard input and output. For everyday use, let your client start it with the [configuration below](#connect-your-mcp-client). You can close the manually started process with Ctrl+C.
+
+**3. Add the optional skill**
+
+```sh
+uvx --python 3.12 --from https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl wakequill install-skill
+```
+
+Restart your assistant, then ask it to list WakeQuill projects. An empty list confirms the client can talk to a fresh profile. The skill helps the assistant choose tools, interpret evidence and ask before taking a live recovery action.
+
+<details>
+<summary><strong>Prefer a persistent installation?</strong></summary>
 
 ```sh
 uv tool install --python 3.12 https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl
@@ -29,22 +56,21 @@ wakequill install-browser
 wakequill status
 ```
 
-If the command is missing, run `uv tool update-shell` and restart the terminal. On Linux you may also need Playwright’s Chromium system libraries.
+If the command is missing, run `uv tool update-shell` and restart your terminal. Use `wakequill` as the client command with `["serve-mcp"]` as its arguments.
+
+</details>
 
 ## Connect your MCP client
 
-For a persistent installation, use `wakequill` as the command and `serve-mcp` as its argument. For temporary use, replace the command with `uvx` and use these arguments in order.
-
-```json
-["--python", "3.12", "--from", "https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl", "wakequill", "serve-mcp"]
-```
+These examples launch the server through `uvx`. Choose the format for your client. The first launch may take longer while uv downloads dependencies.
 
 **Codex** · Add this entry to your TOML configuration.
 
 ```toml
 [mcp_servers.wakequill]
-command = "wakequill"
-args = ["serve-mcp"]
+command = "uvx"
+args = ["--python", "3.12", "--from", "https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl", "wakequill", "serve-mcp"]
+startup_timeout_sec = 120
 tool_timeout_sec = 900
 ```
 
@@ -54,8 +80,8 @@ tool_timeout_sec = 900
 {
   "mcpServers": {
     "wakequill": {
-      "command": "wakequill",
-      "args": ["serve-mcp"]
+      "command": "uvx",
+      "args": ["--python", "3.12", "--from", "https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl", "wakequill", "serve-mcp"]
     }
   }
 }
@@ -68,14 +94,14 @@ tool_timeout_sec = 900
   "servers": {
     "wakequill": {
       "type": "stdio",
-      "command": "wakequill",
-      "args": ["serve-mcp"]
+      "command": "uvx",
+      "args": ["--python", "3.12", "--from", "https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl", "wakequill", "serve-mcp"]
     }
   }
 }
 ```
 
-Restart your client. Ask it to list WakeQuill projects. Expect an empty list on first use. If a desktop client cannot find the executable, supply its absolute path from `uv tool dir --bin`.
+Restart your client. Ask it to list WakeQuill projects. Expect an empty list on first use. If a desktop client cannot find the executable, use the absolute path returned by `which uvx` on macOS or Linux, or `(Get-Command uvx).Source` in PowerShell.
 
 ## Install the skill
 
@@ -158,6 +184,15 @@ Run `wakequill watch` in a separate terminal to execute saved schedules. Keep th
 Only check public deployments you own or have permission to test. Enabling alerts or external model providers can send data outside your machine. Keep credentials in the private profile and review the [operations guide](https://github.com/Ankit-builds1/wakequill/blob/main/docs/operations.md) before enabling live recovery.
 
 ## Understand the results
+
+| Evidence | Interpretation | Next step |
+| --- | --- | --- |
+| HTTP 200, browser check inconclusive | The server responded. Rendering is still unverified. | Check Chromium and run a browser smoke test. |
+| Page rendered, journey failed | The home page loaded, but a configured interaction failed. | Inspect the failing step before a demo. |
+| Last observation is stale | The previous result no longer represents current health. | Request a fresh check or inspect the watcher heartbeat. |
+| Wake requested, recovery unverified | The app may still be starting. | Check recovery history before repeating any action. |
+
+### Reporting rules
 
 - Checks verify rendered pages with Chromium or check the provider runtime for Spaces. HTTP success alone can leave a result UNKNOWN. A page load does not prove that a user workflow works.
 - Stored project status becomes STALE after 12 hours. Availability measures the healthy share of conclusive observations. Unknown observations are reported separately. This measures samples, not elapsed uptime.
