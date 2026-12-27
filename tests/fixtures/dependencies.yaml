@@ -1,0 +1,5 @@
+services:
+  worker: [database]
+  status: [worker]
+  reader: [status]
+projects: {}

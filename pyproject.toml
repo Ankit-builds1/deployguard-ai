@@ -1,0 +1,82 @@
+[project]
+name = "deployguard-ai"
+version = "0.1.0"
+description = "Local MCP server for checking public deployments, diagnosing incidents and verifying recovery."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12,<3.13"
+authors = [{ name = "Ankit Dash" }]
+dependencies = [
+    "filelock>=3.18",
+    "tzdata",
+    "alembic>=1.14.0",
+    "aiosqlite>=0.20.0",
+    "fastmcp>=4.2.0,<5",
+    "httpx>=0.28.0",
+    "langgraph>=0.2.50",
+    "numpy>=2.1.0",
+    "opentelemetry-api>=1.28.0",
+    "opentelemetry-sdk>=1.28.0",
+    "playwright>=1.49.0",
+    "prometheus-client>=0.21.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.6.0",
+    "pyyaml>=6.0.2",
+    "rich>=13.9.4",
+    "scikit-learn>=1.5.2",
+    "sqlalchemy>=2.0.36",
+    "typer>=0.15.0",
+]
+
+[project.scripts]
+deployguard = "deployguard.cli:app"
+deployguard-mcp = "deployguard.mcp.server:main"
+
+[dependency-groups]
+dev = [
+    "bandit>=1.8.0",
+    "mypy>=1.13.0",
+    "pip-audit>=2.7.3",
+    "pytest>=8.3.4",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "ruff>=0.8.0",
+    "types-PyYAML>=6.0.12",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/deployguard"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"skills/deployguard" = "deployguard/skill"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["B008"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = false
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+mypy_path = "src"
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]
+skips = ["B101"]

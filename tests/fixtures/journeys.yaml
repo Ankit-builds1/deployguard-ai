@@ -1,0 +1,25 @@
+journeys:
+- name: fixture-0
+  project: fixture-1
+  steps:
+  - open: /
+  - see: Welcome
+  url: https://test1.onrender.com/
+- name: fixture-1
+  project: fixture-14
+  steps:
+  - open: /
+  - see: Welcome
+  url: https://test14.vercel.app/
+- name: fixture-2
+  project: fixture-9
+  steps:
+  - open: /
+  - see: Welcome
+  url: https://test9.vercel.app/
+- name: fixture-3
+  project: fixture-15
+  steps:
+  - open: /
+  - see: Welcome
+  url: https://test15.github.io/

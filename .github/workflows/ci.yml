@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          version: "0.14.0"
+      - run: uv lock --check
+      - run: uv sync --frozen
+      - run: uv run --frozen ruff check src tests
+      - run: uv run --frozen ruff format --check src tests
+      - run: uv run --frozen mypy src
+      - run: uv run --frozen bandit -r src -q
+      - run: uv run --frozen playwright install --with-deps chromium
+      - run: uv run --frozen pytest --cov=deployguard --cov-report=term-missing
+      - run: uv build
+      - name: Verify isolated wheel installation
+        shell: bash
+        run: |
+          export DEPLOYGUARD_HOME="$(python -c 'import tempfile; print(tempfile.mkdtemp())')"
+          wheel=$(python -c 'import pathlib; print(next(pathlib.Path("dist").glob("*.whl")).resolve())')
+          uvx --python 3.12 --from "$wheel" deployguard init-db
+          uvx --python 3.12 --from "$wheel" deployguard install-skill skills-test
+          test -s skills-test/deployguard/SKILL.md
+      - name: Audit runtime dependencies
+        if: runner.os == 'Linux'
+        run: |
+          uv export --frozen --no-dev --no-emit-project --no-hashes -o requirements.txt
+          uv run --frozen pip-audit -r requirements.txt --disable-pip --no-deps

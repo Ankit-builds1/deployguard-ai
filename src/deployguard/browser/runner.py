@@ -1,0 +1,237 @@
+"""Playwright headless Chromium readiness and non-destructive functional checks."""
+
+import asyncio
+import sys
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
+from urllib.parse import urlparse
+
+from deployguard.config.settings import get_settings
+from deployguard.security.redaction import redact_secrets
+from deployguard.security.url_validator import UnsafeURLError, validate_public_url
+
+ERROR_MARKERS = (
+    "application error",
+    "runtime error",
+    "internal server error",
+    "bad gateway",
+    "service unavailable",
+    "this web service has been suspended",
+    "deployment not found",
+)
+STARTING_MARKERS = ("loading your service", "service waking up", "service is starting")
+# Provider error pages are short. A long page that merely mentions an error is real content.
+ERROR_PAGE_MAX_CHARS = 600
+
+
+def classify_page_text(text: str, has_visual: bool = False) -> str:
+    """Describe a rendered page as ready, blank, starting or an error page."""
+    body = " ".join(text.lower().split())
+    if len(body) <= ERROR_PAGE_MAX_CHARS:
+        if any(marker in body for marker in STARTING_MARKERS):
+            return "starting"
+        if any(marker in body for marker in ERROR_MARKERS):
+            return "error_page"
+    return "ready" if body or has_visual else "blank"
+
+
+async def page_state(page: Any, seconds: float = 12.0) -> str:
+    """Give client-rendered apps a bounded time to draw something visible."""
+    state = "blank"
+    for _ in range(max(1, int(seconds / 0.5))):
+        text = await page.inner_text("body")
+        visual = await page.locator("img:visible, canvas:visible, svg:visible").count()
+        state = classify_page_text(text, bool(visual))
+        if state != "blank":
+            break
+        await asyncio.sleep(0.5)
+    return state
+
+
+async def in_browser_loop[T](job: Callable[[], Awaitable[T]], seconds: float) -> T:
+    """Run a bounded browser job on a loop that can start Chromium.
+
+    Embedded clients can supply a Windows Selector loop that cannot start Chromium.
+    """
+
+    async def bounded() -> T:
+        async with asyncio.timeout(seconds):
+            return await job()
+
+    if sys.platform == "win32" and isinstance(
+        asyncio.get_running_loop(), asyncio.SelectorEventLoop
+    ):
+        return await asyncio.to_thread(lambda: asyncio.run(bounded()))
+    return await bounded()
+
+
+async def run_smoke_test(
+    url: str,
+    scenario_name: str = "default",
+    click_wake_if_sleeping: bool = False,
+) -> dict[str, Any]:
+    """Check public deployment readiness in Chromium."""
+    return await in_browser_loop(
+        lambda: _smoke_test(url, scenario_name, click_wake_if_sleeping), 120
+    )
+
+
+async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool) -> dict[str, Any]:
+    try:
+        validate_public_url(url, resolve_dns=True)
+    except UnsafeURLError as exc:
+        return {"url": url, "rendered_ok": False, "error": str(exc)}
+
+    settings = get_settings()
+    screenshots_dir = settings.project_root / "artifacts" / "screenshots"
+    screenshots_dir.mkdir(parents=True, exist_ok=True)
+    host_slug = (urlparse(url).hostname or "site").replace(".", "_")
+    screenshot_path = screenshots_dir / f"{host_slug}_{int(time.time())}.png"
+
+    start = time.perf_counter()
+    console_errors: list[str] = []
+    sleep_detected = False
+    rendered_ok = False
+    wake_clicked = False
+    runtime_error = False
+    seen = ""
+    # These scenarios run unattended, so they keep evidence but never screenshots.
+    public_page = scenario_name in {"demo", "page_ready"}
+
+    try:
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            context = await browser.new_context(
+                viewport={"width": 1280, "height": 800},
+                service_workers="block",
+                accept_downloads=False,
+            )
+
+            async def guard(route: Any) -> None:
+                try:
+                    await asyncio.to_thread(validate_public_url, route.request.url, True)
+                except UnsafeURLError:
+                    await route.abort()
+                    return
+                await route.continue_()
+
+            await context.route("**/*", guard)
+            page = await context.new_page()
+            page.on(
+                "console",
+                lambda msg: (
+                    console_errors.append(redact_secrets(msg.text)) if msg.type == "error" else None
+                ),
+            )
+
+            response = await page.goto(url, wait_until="domcontentloaded", timeout=25000)
+            if scenario_name == "streamlit_default":
+                outcome = await streamlit_readiness(page)
+                runtime_error = outcome == "runtime_error"
+                sleep_detected = outcome == "sleep"
+                rendered_ok = (
+                    outcome == "ready"
+                    and response is not None
+                    and response.ok
+                    and urlparse(page.url).hostname == urlparse(url).hostname
+                )
+            else:
+                await page.wait_for_timeout(1500 if public_page else 3500)
+                if public_page:
+                    seen = await page_state(page)
+
+            body_text = (await page.inner_text("body")).lower()
+            if (
+                "this app has gone to sleep" in body_text
+                or "yes, get this app back up" in body_text
+            ):
+                sleep_detected = True
+                if (
+                    click_wake_if_sleeping
+                    and not settings.kill_switch
+                    and not settings.dry_run
+                    and urlparse(page.url).hostname == urlparse(url).hostname
+                    and (urlparse(url).hostname or "").endswith(".streamlit.app")
+                ):
+                    btn = page.get_by_role("button", name="Yes, get this app back up!", exact=True)
+                    if await btn.count() > 0:
+                        await btn.first.click()
+                        wake_clicked = True
+                        await page.wait_for_timeout(5000)
+
+            if scenario_name != "streamlit_default":
+                if not public_page:
+                    await page.screenshot(path=str(screenshot_path), full_page=False)
+                rendered_ok = bool(body_text.strip()) and not sleep_detected
+                if public_page:
+                    rendered_ok = (
+                        seen == "ready"
+                        and not sleep_detected
+                        and response is not None
+                        and response.ok
+                        and urlparse(page.url).hostname == urlparse(url).hostname
+                    )
+            rendered_ok = rendered_ok and not sleep_detected
+            await context.close()
+            await browser.close()
+    except Exception as exc:
+        return {
+            "url": url,
+            "scenario_name": scenario_name,
+            "rendered_ok": False,
+            "sleep_screen_detected": sleep_detected,
+            "console_errors": console_errors,
+            "error": redact_secrets(str(exc)),
+            "duration_ms": round((time.perf_counter() - start) * 1000.0, 2),
+        }
+
+    return {
+        "url": url,
+        "scenario_name": scenario_name,
+        "rendered_ok": rendered_ok,
+        "sleep_screen_detected": sleep_detected,
+        "wake_clicked": wake_clicked,
+        "runtime_error": runtime_error,
+        "page_state": seen or None,
+        "console_errors": console_errors[:20],
+        "screenshot_path": str(screenshot_path)
+        if scenario_name != "streamlit_default" and not public_page
+        else None,
+        "duration_ms": round((time.perf_counter() - start) * 1000.0, 2),
+    }
+
+
+async def streamlit_readiness(page: Any) -> str:
+    """Wait for visible app content, including Streamlit's embedded app frame."""
+    for _ in range(24):
+        ready = False
+        for frame in page.frames:
+            host = urlparse(frame.url).hostname or ""
+            if not host.endswith(".streamlit.app"):
+                continue
+            text = (await frame.locator("body").inner_text(timeout=1500)).lower()
+            if "this app has gone to sleep" in text or "yes, get this app back up" in text:
+                return "sleep"
+            if await frame.locator('[data-testid="stException"]').first.is_visible() or any(
+                marker in text
+                for marker in (
+                    "this app has encountered an error",
+                    "modulenotfounderror",
+                    "traceback (most recent call last)",
+                    "error running app",
+                )
+            ):
+                return "runtime_error"
+            widget = frame.locator(
+                '[data-testid="stAppViewContainer"] [data-testid="stElementContainer"]:visible, '
+                '[data-testid="stAppViewContainer"] .element-container:visible'
+            )
+            if text.strip() and await widget.count():
+                ready = True
+        if ready:
+            return "ready"
+        await asyncio.sleep(0.5)
+    return "unverified"

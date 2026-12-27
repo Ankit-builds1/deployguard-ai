@@ -1,0 +1,217 @@
+"""Local profile and monitoring commands."""
+
+import asyncio
+import json
+import shutil
+import sqlite3
+import sys
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import typer
+from filelock import FileLock, Timeout
+from sqlalchemy import delete
+
+from deployguard.config.settings import get_settings
+from deployguard.database import models as db
+from deployguard.database.session import get_session
+from deployguard.registry import initialize, profile_lock, register
+
+app = typer.Typer(no_args_is_help=True, help="Manage your local DeployGuard profile.")
+
+
+def emit(data):
+    typer.echo(json.dumps(data, default=str, ensure_ascii=False))
+
+
+def run(operation):
+    async def ready():
+        await initialize()
+        return await operation()
+
+    try:
+        return asyncio.run(ready())
+    except Timeout as exc:
+        raise typer.BadParameter("Profile busy. Retry after the current operation.") from exc
+    except (ValueError, KeyError, TypeError, RuntimeError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
+@app.command()
+def init_db():
+    """Create the local profile without registering any projects."""
+    asyncio.run(initialize())
+    typer.echo(str(get_settings().project_root))
+
+
+@app.command()
+def serve_mcp(transport: str = "stdio"):
+    """Run the MCP server on stdio or authenticated loopback HTTP."""
+    from deployguard.mcp.server import run_server
+
+    if transport not in {"stdio", "http"}:
+        raise typer.BadParameter("Choose stdio or http")
+    run_server(transport)
+
+
+@app.command()
+def status():
+    """Report monthly usage, last worker result and watcher heartbeat."""
+    from deployguard.scheduler.lease import usage
+
+    emit(run(usage))
+
+
+@app.command()
+def import_links(path: Path = typer.Argument(exists=True, dir_okay=False), confirm: bool = False):
+    """Import a JSON array of {slug, url, name?, github_repo?} in one transaction."""
+    if not confirm:
+        raise typer.BadParameter("Review the file and pass --confirm")
+
+    async def apply():
+        items = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(items, list) or any(
+            not isinstance(item, dict)
+            or not isinstance(item.get("url"), str)
+            or not isinstance(item.get("slug"), str)
+            for item in items
+        ):
+            raise ValueError("Expected a list of deployment objects with slug and url")
+        return await register(items)
+
+    emit(run(apply))
+
+
+@app.command()
+def monitor_once(slug: str | None = None, notify: bool = False, recover: bool = False):
+    """Check the registry once. Opt in to configured alerts and policy-approved wakes."""
+    from deployguard.monitoring.cloud import monitor_once as check
+
+    result = run(lambda: check(projects={slug} if slug else None, notify=notify, recover=recover))
+    emit(result)
+    if (
+        not result.get("checked")
+        or result.get("failed_stages")
+        or result.get("unverified")
+        or result.get("alert_failed")
+        or result.get("telegram") in {"failed", "skipped_unconfigured"}
+        or any(not j["passed"] for j in result.get("journeys", []))
+    ):
+        raise typer.Exit(1)
+
+
+@app.command()
+def watch(notify: bool = False, recover: bool = False):
+    """Run the local scheduler in the foreground until stopped."""
+    from deployguard.scheduler.service import tick
+
+    root = get_settings().project_root
+
+    async def loop():
+        with FileLock(str(root / "watch.lock"), timeout=0):
+            try:
+                while True:
+                    try:
+                        result = await tick(notify, recover)
+                        if result.get("status") != "idle":
+                            emit(result)
+                    except Exception as exc:
+                        typer.echo(
+                            f"Cycle failed ({type(exc).__name__}). Retrying in 60s.", err=True
+                        )
+                    await asyncio.sleep(60)
+            finally:
+                (root / "watch.heartbeat").unlink(missing_ok=True)
+
+    run(loop)
+
+
+@app.command()
+def install_browser():
+    """Download Chromium for this Playwright version."""
+    from playwright.__main__ import main
+
+    sys.argv = ["playwright", "install", "chromium"]
+    main()
+
+
+@app.command()
+def install_skill(directory: Path):
+    """Copy the included skill under a client's skills directory without overwriting it."""
+    src = Path(__file__).resolve().parent / "skill"
+    if not src.exists():
+        src = Path(__file__).resolve().parents[2] / "skills/deployguard"
+    target = directory.expanduser() / "deployguard"
+    if target.exists():
+        raise typer.BadParameter(f"Already installed at {target}")
+    shutil.copytree(src, target)
+    typer.echo(str(target))
+
+
+@app.command()
+def backup(destination: Path):
+    """Write a consistent SQLite snapshot. Back up configs separately."""
+    root = get_settings().project_root
+    source = root / "data/deployguard.db"
+    if not source.is_file() or destination.exists():
+        raise typer.BadParameter("Initialize the database and choose a new destination")
+    destination.touch(mode=0o600, exist_ok=False)
+    try:
+        with closing(sqlite3.connect(source)) as live, closing(sqlite3.connect(destination)) as out:
+            live.backup(out)
+            if out.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+                raise RuntimeError("Backup integrity check failed")
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise
+    typer.echo(str(destination))
+
+
+async def prune_history():
+    now = datetime.now(UTC)
+    cutoff = min(
+        now - timedelta(days=get_settings().retention_days),
+        now.replace(day=1, hour=0, minute=0, second=0, microsecond=0),
+    )
+    fields = [
+        db.HealthCheck.checked_at,
+        db.BrowserCheck.checked_at,
+        db.Notification.sent_at,
+        db.MCPToolExecution.executed_at,
+        db.AuditLog.created_at,
+        db.JobExecution.finished_at,
+        db.AnomalyRecord.detected_at,
+        db.AIProviderUsage.recorded_at,
+        db.QuotaSnapshot.recorded_at,
+    ]
+    with profile_lock():
+        async with get_session() as session:
+            for field in fields:
+                await session.execute(delete(field.class_).where(field < cutoff))
+            await session.execute(
+                delete(db.Incident).where(
+                    db.Incident.resolved_at < cutoff, db.Incident.status != "open"
+                )
+            )
+            await session.execute(
+                delete(db.RecoveryAttempt).where(
+                    db.RecoveryAttempt.executed_at < cutoff,
+                    db.RecoveryAttempt.incident_id.is_(None),
+                    db.RecoveryAttempt.outcome != "reserved",
+                )
+            )
+            await session.commit()
+    return {"removed_before": cutoff.isoformat()}
+
+
+@app.command()
+def prune(confirm: bool = False):
+    """Delete expired history while preserving open incidents and the current UTC month."""
+    if not confirm:
+        raise typer.BadParameter("Back up your profile first and pass --confirm")
+    emit(run(prune_history))
+
+
+if __name__ == "__main__":
+    app()

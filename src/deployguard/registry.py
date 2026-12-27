@@ -1,0 +1,194 @@
+"""Manage a private SQLite registry. YAML is a generated recovery allowlist."""
+
+import re
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
+
+import yaml
+from filelock import AsyncFileLock, FileLock
+from sqlalchemy import func, select
+from sqlalchemy.orm import selectinload
+
+from deployguard.config.settings import get_settings
+from deployguard.database.models import AuditLog, DeploymentEndpoint, Project
+from deployguard.database.seed import seed_policies
+from deployguard.database.session import get_session, init_db
+from deployguard.monitoring.github_discovery import infer_platform
+from deployguard.security.url_validator import validate_public_url
+
+
+def profile_lock():
+    return FileLock(str(get_settings().project_root / "worker.lock"), timeout=0)
+
+
+def stale(at: datetime | None) -> bool:
+    return not at or datetime.now(UTC) - at.replace(tzinfo=UTC) > timedelta(hours=12)
+
+
+async def initialize():
+    root = get_settings().project_root
+    from deployguard.intelligence.rag import seed_incident_knowledge
+
+    async with AsyncFileLock(str(root / "init.lock"), timeout=10):
+        await init_db()
+        async with get_session() as session:
+            await seed_policies(session, root / "configs/policies.yaml")
+            await seed_incident_knowledge(session)
+
+
+async def snapshot(session):
+    projects = (
+        await session.scalars(
+            select(Project).where(Project.approved).options(selectinload(Project.endpoints))
+        )
+    ).all()
+    data = {
+        "projects": [
+            {
+                "slug": p.slug,
+                "name": p.name,
+                "priority": p.priority,
+                "endpoints": [
+                    {"url": e.url, "platform": e.platform, "browser_check": e.browser_check_enabled}
+                    for e in p.endpoints
+                    if e.approved and e.enabled
+                ],
+            }
+            for p in projects
+        ]
+    }
+    path = get_settings().project_root / "configs/deployments.yaml"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf8")
+    tmp.replace(path)
+
+
+def normalize(url: str) -> tuple[str, str]:
+    url = url.strip()
+    if "://" not in url:
+        url = "https://" + url
+    u = urlsplit(url)
+    if (
+        u.scheme != "https"
+        or u.port not in (None, 443)
+        or u.username is not None
+        or u.query
+        or u.fragment
+        or len(url) > 512
+        or "\\" in url
+        or any(c.isspace() for c in url)
+    ):
+        raise ValueError("Provide a public HTTPS link without credentials, query or fragment.")
+    validate_public_url(url, resolve_dns=False)
+    host = u.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    url = u._replace(netloc=host, path=u.path or "/").geturl()
+    platform = infer_platform(url) or "generic"
+    if platform == "huggingface":
+        if not re.fullmatch(r"/spaces/[\w.-]+/[\w.-]+/?", u.path):
+            raise ValueError("Use a Space URL including owner and Space name")
+        url = url.rstrip("/")
+    return url, platform
+
+
+async def register(items: list[dict]) -> dict:
+    """Validate and apply a confirmed batch in one transaction."""
+    if not items:
+        raise ValueError("Provide at least one deployment")
+    with profile_lock():
+        async with get_session() as session:
+            saved = []
+            for item in items:
+                slug = item["slug"]
+                name = item.get("name") or slug
+                if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", slug) or len(name) > 200:
+                    raise ValueError(
+                        "Use a short lowercase slug containing letters, digits and dashes"
+                    )
+                url, platform = normalize(item["url"])
+                repo = item.get("github_repo")
+                if repo and not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+                    raise ValueError("Use owner/repository")
+                if item.get("platform") not in (None, "generic", "auto", platform):
+                    raise ValueError("Platform does not match hostname")
+                proj = await session.scalar(select(Project).where(Project.slug == slug))
+                if not proj:
+                    proj = Project(
+                        slug=slug,
+                        name=name,
+                        github_repo=repo,
+                        approved=True,
+                        enabled=True,
+                        priority="medium",
+                        tags=[platform],
+                        discovery_source="local",
+                    )
+                    session.add(proj)
+                    await session.flush()
+                elif not proj.approved:
+                    proj.approved = proj.enabled = True
+                ep = await session.scalar(
+                    select(DeploymentEndpoint).where(DeploymentEndpoint.url == url)
+                )
+                if ep and ep.project_id != proj.id:
+                    raise ValueError("Link already registered under another project")
+                if not ep:
+                    ep = DeploymentEndpoint(project_id=proj.id, url=url, platform=platform)
+                    session.add(ep)
+                ep.platform = platform
+                ep.enabled = ep.approved = True
+                ep.browser_check_enabled = platform != "huggingface"
+                await session.flush()
+                saved.append({"slug": slug, "url": url, "platform": platform})
+            count = await session.scalar(
+                select(func.count())
+                .select_from(DeploymentEndpoint)
+                .where(DeploymentEndpoint.approved)
+            )
+            if (count or 0) > get_settings().max_endpoints:
+                raise ValueError("Profile endpoint limit exceeded")
+            session.add(
+                AuditLog(
+                    actor="operator",
+                    action="register",
+                    target="registry",
+                    authorized=True,
+                    details={"count": len(saved)},
+                )
+            )
+            await session.commit()
+            await snapshot(session)
+            return {"status": "registered", "items": saved}
+
+
+async def modify(slug: str, *, priority=None, enabled=None, name=None, remove=False) -> dict:
+    with profile_lock():
+        async with get_session() as session:
+            proj = await session.scalar(select(Project).where(Project.slug == slug))
+            if proj is None:
+                return {"error": "Unknown project"}
+            if priority is not None:
+                if priority not in {"low", "medium", "high"}:
+                    return {"error": "Choose low, medium or high"}
+                proj.priority = priority
+            if enabled is not None:
+                proj.enabled = enabled
+            if name is not None:
+                if not name.strip() or len(name) > 200:
+                    return {"error": "Provide a project name up to 200 characters"}
+                proj.name = name
+            if remove:
+                await session.delete(proj)
+            action = "removed" if remove else "updated"
+            session.add(
+                AuditLog(actor="operator", action=action, target=slug, authorized=True, details={})
+            )
+            await session.commit()
+            await snapshot(session)
+            return {
+                "status": action,
+                "slug": slug,
+                "enabled": proj.enabled,
+                "priority": proj.priority,
+            }

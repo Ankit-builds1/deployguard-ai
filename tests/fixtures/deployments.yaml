@@ -1,0 +1,176 @@
+projects:
+- slug: fixture-1
+  name: Fixture 1
+  github_repo: example/fixture-1
+  priority: high
+  tags: []
+  endpoints:
+  - url: https://test1.onrender.com/
+    platform: render
+    role: primary
+    expected_status: 200
+    browser_check: true
+- slug: fixture-2
+  name: Fixture 2
+  github_repo: example/fixture-2
+  priority: medium
+  tags: []
+  endpoints:
+  - url: https://test2.onrender.com/
+    platform: render
+    role: primary
+    expected_status: 200
+    browser_check: true
+- slug: fixture-3
+  name: Fixture 3
+  github_repo: example/fixture-3
+  priority: high
+  tags: []
+  endpoints:
+  - url: https://test3.streamlit.app/
+    platform: streamlit
+    role: primary
+    expected_status: 200
+    browser_check: true
+- slug: fixture-4
+  name: Fixture 4
+  github_repo: example/fixture-4
+  priority: medium
+  tags: []
+  endpoints:
+  - url: https://test4.streamlit.app/
+    platform: streamlit
+    role: primary
+    expected_status: 200
+    browser_check: true
+- slug: fixture-5
+  name: Fixture 5
+  github_repo: example/fixture-5
+  priority: medium
+  tags: []
+  endpoints:
+  - url: https://test5.streamlit.app/
+    platform: streamlit
+    role: primary
+    expected_status: 200
+    browser_check: true
+- slug: fixture-6
+  name: Fixture 6
+  github_repo: example/fixture-6
+  priority: medium
+  tags: []
+  endpoints:
+  - url: https://test6.streamlit.app/
+    platform: streamlit
+    role: primary
+    expected_status: 200
+    browser_check: true
+- slug: fixture-7
+  name: Fixture 7
+  github_repo: example/fixture-7
+  priority: high
+  tags: []
+  endpoints:
+  - url: https://test7.streamlit.app/
+    platform: streamlit
+    role: primary
+    expected_status: 200
+    browser_check: true
+- slug: fixture-8
+  name: Fixture 8
+  github_repo: example/fixture-8
+  priority: medium
+  tags: []
+  endpoints:
+  - url: https://test8.streamlit.app/
+    platform: streamlit
+    role: primary
+    expected_status: 200
+    browser_check: true
+- slug: fixture-9
+  name: Fixture 9
+  github_repo: example/fixture-9
+  priority: high
+  tags: []
+  endpoints:
+  - url: https://test9.streamlit.app/
+    platform: streamlit
+    role: streamlit-app
+    expected_status: 200
+    browser_check: true
+  - url: https://test9.vercel.app/
+    platform: vercel
+    role: vercel-frontend
+    expected_status: 200
+    browser_check: true
+  - url: https://test9.github.io/
+    platform: github_pages
+    role: docs-pages
+    expected_status: 200
+    browser_check: true
+- slug: fixture-10
+  name: Fixture 10
+  github_repo: example/fixture-10
+  priority: high
+  tags: []
+  endpoints:
+  - url: https://huggingface.co/spaces/example/test10
+    platform: huggingface
+    role: primary
+    expected_status: 200
+    browser_check: false
+- slug: fixture-11
+  name: Fixture 11
+  github_repo: example/fixture-11
+  priority: high
+  tags: []
+  endpoints:
+  - url: https://huggingface.co/spaces/example/test11
+    platform: huggingface
+    role: primary
+    expected_status: 200
+    browser_check: false
+- slug: fixture-12
+  name: Fixture 12
+  github_repo: example/fixture-12
+  priority: high
+  tags: []
+  endpoints:
+  - url: https://huggingface.co/spaces/example/test12
+    platform: huggingface
+    role: primary
+    expected_status: 200
+    browser_check: false
+- slug: fixture-13
+  name: Fixture 13
+  github_repo: example/fixture-13
+  priority: high
+  tags: []
+  endpoints:
+  - url: https://test13.vercel.app/
+    platform: vercel
+    role: primary
+    expected_status: 200
+    browser_check: true
+- slug: fixture-14
+  name: Fixture 14
+  github_repo: example/fixture-14
+  priority: medium
+  tags: []
+  endpoints:
+  - url: https://test14.vercel.app/
+    platform: vercel
+    role: primary
+    expected_status: 200
+    browser_check: true
+- slug: fixture-15
+  name: Fixture 15
+  github_repo: example/fixture-15
+  priority: high
+  tags: []
+  endpoints:
+  - url: https://test15.github.io/
+    platform: github_pages
+    role: primary
+    expected_status: 200
+    browser_check: true

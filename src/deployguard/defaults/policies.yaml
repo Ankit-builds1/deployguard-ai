@@ -1,0 +1,108 @@
+# Verified Platform Policies & Conservative Monitoring Defaults
+# Last verified: 2026-12-13
+version: "1.0"
+
+platforms:
+  render:
+    display_name: "Render"
+    docs_url: "https://render.com/docs/free"
+    verified_at: "2026-12-13"
+    sleeps_on_inactivity: true
+    inactivity_timeout_minutes: 15
+    monthly_free_quota_hours: 750
+    min_check_interval_minutes: 60
+    demo_window_interval_minutes: 10
+    keep_alive_permitted: false
+    supported_recovery_methods:
+      - "permitted_http_warmup"
+      - "recheck_readiness"
+    notes: >
+      Render free web services spin down after 15 minutes of inactivity and share
+      a 750 free instance-hour monthly workspace budget. Continuous keep-alive pinging
+      is disabled to avoid exhausting free hours or violating platform policies.
+      Use scheduled demo readiness windows instead.
+
+  streamlit:
+    display_name: "Streamlit Community Cloud"
+    docs_url: "https://docs.streamlit.io/deploy/streamlit-community-cloud/manage-your-app"
+    verified_at: "2026-12-13"
+    sleeps_on_inactivity: true
+    inactivity_timeout_minutes: 720
+    monthly_free_quota_hours: null
+    min_check_interval_minutes: 180
+    demo_window_interval_minutes: 15
+    keep_alive_permitted: false
+    supported_recovery_methods:
+      - "playwright_wake_button"
+      - "recheck_readiness"
+    notes: >
+      Streamlit Community Cloud puts inactive apps to sleep and presents a wake-up
+      screen ("Zzz" / "Yes, get this app back up!"). Only interact with supported
+      wake-up controls during explicit recovery or demo readiness checks.
+
+  huggingface:
+    display_name: "Hugging Face Spaces"
+    docs_url: "https://huggingface.co/docs/hub/spaces-overview"
+    verified_at: "2026-12-13"
+    sleeps_on_inactivity: true
+    inactivity_timeout_minutes: 2880
+    monthly_free_quota_hours: null
+    min_check_interval_minutes: 120
+    demo_window_interval_minutes: 15
+    keep_alive_permitted: false
+    supported_recovery_methods:
+      - "permitted_http_warmup"
+      - "recheck_readiness"
+    notes: >
+      Hugging Face Spaces exposes runtime stage via /api/spaces/{owner}/{repo}
+      (RUNNING, SLEEPING, BUILDING, PAUSED, RUNTIME_ERROR). Only eligible public
+      CPU-basic Spaces support a single anonymous wake request.
+
+  vercel:
+    display_name: "Vercel"
+    docs_url: "https://vercel.com/docs/limits"
+    verified_at: "2026-12-13"
+    sleeps_on_inactivity: false
+    inactivity_timeout_minutes: null
+    monthly_free_quota_hours: null
+    min_check_interval_minutes: 60
+    demo_window_interval_minutes: 15
+    keep_alive_permitted: false
+    supported_recovery_methods:
+      - "transient_retry"
+      - "recheck_readiness"
+    notes: >
+      Vercel serverless functions do not require keep-alive traffic. Monitor
+      frontend availability, API routes, and cold-start latency conservatively.
+
+  github_pages:
+    display_name: "GitHub Pages"
+    docs_url: "https://docs.github.com/en/pages/getting-started-with-github-pages/about-github-pages"
+    verified_at: "2026-12-13"
+    sleeps_on_inactivity: false
+    inactivity_timeout_minutes: null
+    monthly_free_quota_hours: null
+    min_check_interval_minutes: 120
+    demo_window_interval_minutes: 30
+    keep_alive_permitted: false
+    supported_recovery_methods:
+      - "transient_retry"
+      - "recheck_readiness"
+    notes: >
+      Static hosting; does not sleep. Check availability, TLS, and broken links
+      without sleep-prevention traffic.
+
+  generic:
+    display_name: "Generic HTTP"
+    docs_url: ""
+    verified_at: "2026-12-13"
+    sleeps_on_inactivity: false
+    inactivity_timeout_minutes: null
+    monthly_free_quota_hours: null
+    min_check_interval_minutes: 60
+    demo_window_interval_minutes: 15
+    keep_alive_permitted: false
+    supported_recovery_methods:
+      - "transient_retry"
+      - "recheck_readiness"
+    notes: "Conservative default policy for generic HTTP endpoints."
