@@ -4,6 +4,7 @@
 47 tools &nbsp;·&nbsp; 4 resources &nbsp;·&nbsp; 1 companion skill &nbsp;·&nbsp; Python 3.12</p>
 
 <p align="center">
+<a href="https://pypi.org/project/wakequill/">PyPI</a> &nbsp; / &nbsp;
 <a href="#quick-start">Quick start</a> &nbsp; / &nbsp;
 <a href="#connect-your-mcp-client">Client setup</a> &nbsp; / &nbsp;
 <a href="#install-the-skill">Skill</a> &nbsp; / &nbsp;
@@ -20,13 +21,13 @@ WakeQuill lets your assistant check public deployments from your own computer. I
 
 ## Quick start
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/). These commands use the [GitHub release](https://github.com/Ankit-builds1/wakequill/releases/tag/v0.1.0) directly. You can run them from any directory.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/). Run these commands from any directory. `uvx` fetches [WakeQuill from PyPI](https://pypi.org/project/wakequill/) and manages the Python environment for you.
 
 **1. Prepare the browser and check your profile**
 
 ```sh
-uvx --python 3.12 --from https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl wakequill install-browser
-uvx --python 3.12 --from https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl wakequill status
+uvx --python 3.12 wakequill install-browser
+uvx --python 3.12 wakequill status
 ```
 
 A new profile shows zero cycles. On Linux, Chromium may also require system libraries.
@@ -34,7 +35,7 @@ A new profile shows zero cycles. On Linux, Chromium may also require system libr
 **2. Start the MCP server**
 
 ```sh
-uvx --python 3.12 --from https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl wakequill serve-mcp
+uvx --python 3.12 wakequill serve-mcp
 ```
 
 The server waits for an MCP client over standard input and output. For everyday use, let your client start it with the [configuration below](#connect-your-mcp-client). You can close the manually started process with Ctrl+C.
@@ -42,7 +43,7 @@ The server waits for an MCP client over standard input and output. For everyday 
 **3. Add the optional skill**
 
 ```sh
-uvx --python 3.12 --from https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl wakequill install-skill
+uvx --python 3.12 wakequill install-skill
 ```
 
 Restart your assistant, then ask it to list WakeQuill projects. An empty list confirms the client can talk to a fresh profile. The skill helps the assistant choose tools, interpret evidence and ask before taking a live recovery action.
@@ -51,7 +52,7 @@ Restart your assistant, then ask it to list WakeQuill projects. An empty list co
 <summary><strong>Prefer a persistent installation?</strong></summary>
 
 ```sh
-uv tool install --python 3.12 https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl
+uv tool install --python 3.12 wakequill
 wakequill install-browser
 wakequill status
 ```
@@ -69,7 +70,7 @@ These examples launch the server through `uvx`. Choose the format for your clien
 ```toml
 [mcp_servers.wakequill]
 command = "uvx"
-args = ["--python", "3.12", "--from", "https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl", "wakequill", "serve-mcp"]
+args = ["--python", "3.12", "wakequill", "serve-mcp"]
 startup_timeout_sec = 120
 tool_timeout_sec = 900
 ```
@@ -81,7 +82,7 @@ tool_timeout_sec = 900
   "mcpServers": {
     "wakequill": {
       "command": "uvx",
-      "args": ["--python", "3.12", "--from", "https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl", "wakequill", "serve-mcp"]
+      "args": ["--python", "3.12", "wakequill", "serve-mcp"]
     }
   }
 }
@@ -95,7 +96,7 @@ tool_timeout_sec = 900
     "wakequill": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--python", "3.12", "--from", "https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl", "wakequill", "serve-mcp"]
+      "args": ["--python", "3.12", "wakequill", "serve-mcp"]
     }
   }
 }
@@ -108,7 +109,7 @@ Restart your client. Ask it to list WakeQuill projects. Expect an empty list on 
 The [companion skill](https://github.com/Ankit-builds1/wakequill/blob/main/skills/wakequill/SKILL.md) guides your assistant through registration, evidence gathering and recovery approval. Connect the MCP server separately.
 
 ```sh
-uvx --python 3.12 --from https://github.com/Ankit-builds1/wakequill/releases/download/v0.1.0/wakequill-0.1.0-py3-none-any.whl wakequill install-skill
+uvx --python 3.12 wakequill install-skill
 ```
 
 With a persistent installation, use `wakequill install-skill`. The default destination is `~/.agents/skills/wakequill`. For another skills directory, pass its parent explicitly, for example `wakequill install-skill ~/.claude/skills`. The installer refuses to overwrite existing files.
@@ -143,11 +144,17 @@ flowchart LR
 | Prepare for a demo | `schedule_demo_readiness` | `get_scheduler_status` |
 | Review reliability | `get_reliability_report` | `get_performance_report`, `get_failure_risk` |
 
-## Check an app
+## Use your own links
 
-> Register my site at https://app.example.org/ as “Example” with slug example. Check it once and show the evidence. Do not attempt recovery.
+Each person runs WakeQuill with their own local profile. Give the assistant a public link you control. For example, replace the URL below with your deployment and choose a short lowercase slug.
 
-Replace the sample URL with a link you control. Use HTTPS without credentials, query parameters or fragments. DeployGuard recognizes Render, Streamlit, Hugging Face Spaces, Vercel and GitHub Pages. Custom domains get generic web checks.
+> $wakequill Register https://portfolio.example.org/ as Portfolio with slug portfolio. Check it once and show the time, status and browser evidence. Ask me before attempting recovery.
+
+After registration, you can refer to the app by its slug. Try “Check portfolio again” or “Show the reliability report for portfolio over the last seven days.” For several sites, use the JSON import below.
+
+### Import several deployments
+
+Use HTTPS without credentials, query parameters or fragments. WakeQuill recognizes Render, Streamlit, Hugging Face Spaces, Vercel and GitHub Pages. Custom domains get generic web checks.
 
 To import multiple links, save a JSON array in a private file named `links.json`.
 
