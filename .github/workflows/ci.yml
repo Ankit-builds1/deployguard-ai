@@ -30,7 +30,7 @@ jobs:
       - run: uv run --frozen mypy src
       - run: uv run --frozen bandit -r src -q
       - run: uv run --frozen playwright install --with-deps chromium
-      - run: uv run --frozen pytest --cov=wakequill --cov-report=term-missing
+      - run: uv run --frozen pytest --cov=deployguard --cov-report=term-missing
       - run: uv build
       - name: Verify isolated wheel installation
         shell: bash
@@ -39,7 +39,8 @@ jobs:
           wheel=$(python -c 'import pathlib; print(next(pathlib.Path("dist").glob("*.whl")).resolve())')
           uvx --python 3.12 --from "$wheel" wakequill init-db
           uvx --python 3.12 --from "$wheel" wakequill install-skill skills-test
-          test -s skills-test/wakequill/SKILL.md
+          diff --strip-trailing-cr skills/wakequill/SKILL.md skills-test/wakequill/SKILL.md
+          diff --strip-trailing-cr skills/wakequill/agents/openai.yaml skills-test/wakequill/agents/openai.yaml
       - name: Audit runtime dependencies
         if: runner.os == 'Linux'
         run: |
