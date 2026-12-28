@@ -83,6 +83,7 @@ async def measure(url: str, portfolio: bool = False, check_links: bool = True) -
                 dict(
                     metrics=r.get("metrics"),
                     network_errors=r.get("network_errors", 0),
+                    open_status_polls=r.get("open_status_polls", 0),
                     pending_requests=r.get("pending_requests", 0),
                     dependencies=r.get("dependencies", []),
                     error_kind=error_kind(str(r.get("error", ""))),

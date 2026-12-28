@@ -37,6 +37,19 @@ def classify_page_text(text: str, has_visual: bool = False) -> str:
     return "ready" if body or has_visual else "blank"
 
 
+def streamlit_status_poll(target: str, request_url: str, method: str) -> bool:
+    """Count open platform polls separately only after the app has rendered."""
+    host = urlparse(target).hostname or ""
+    r = urlparse(request_url)
+    return (
+        host.endswith(".streamlit.app")
+        and r.hostname == host
+        and r.scheme == "https"
+        and r.path == "/api/v2/app/status"
+        and method == "GET"
+    )
+
+
 def anonymous_profile_missing(target: str, request_url: str, status: int, method: str) -> bool:
     host = urlparse(target).hostname or ""
     parsed = urlparse(request_url)
@@ -185,9 +198,13 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
                     "www.googletagmanager.com",
                 }
 
+            last_fetch = 0.0
+
             def started(request):
+                nonlocal last_fetch
                 if request.resource_type in {"xhr", "fetch"} and not is_analytics(request):
                     pending.add(request)
+                    last_fetch = time.monotonic()
 
             page.on("request", started)
             page.on("requestfinished", pending.discard)
@@ -285,11 +302,19 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
                     await asyncio.sleep(0.5)
                     continue
                 # Allow delayed startup calls, then give in-flight fetches a bounded grace period.
-                await page.wait_for_timeout(6000)
-                for _ in range(20):
-                    if not pending:
+                await page.wait_for_timeout(10000)
+                for _ in range(30):
+                    if not pending and time.monotonic() - last_fetch >= 1.0:
                         break
                     await page.wait_for_timeout(100)
+                # A first-load WebAssembly runtime can be larger than the rest of the page.
+                if _attempt == 0 and not click_wake_if_sleeping:
+                    for _ in range(60):
+                        if not any(
+                            urlparse(req.url).path.lower().endswith(".wasm") for req in pending
+                        ):
+                            break
+                        await page.wait_for_timeout(250)
                 if (not assets and not failures["network_errors"]) or click_wake_if_sleeping:
                     break
             if (
@@ -365,7 +390,13 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
                     )
             rendered_ok = rendered_ok and not sleep_detected
             metrics = await page.evaluate(METRICS) if lab else None
-            failures["pending_requests"] = len(pending)
+            polls = sum(
+                streamlit_status_poll(url, req.url, req.method)
+                for req in pending
+                if framework == "streamlit" and rendered_ok
+            )
+            failures["open_status_polls"] = polls
+            failures["pending_requests"] = len(pending) - polls
             page.remove_listener("requestfailed", network_failure)
             page.remove_listener("response", response_error)
             await context.close()

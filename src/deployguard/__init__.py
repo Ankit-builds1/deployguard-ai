@@ -2,7 +2,7 @@
 
 import logging
 
-__version__ = "0.5.2"
+__version__ = "0.5.3"
 
 # httpx logs full request URLs at INFO, and the Telegram URL contains the bot token.
 logging.getLogger("httpx").setLevel(logging.WARNING)

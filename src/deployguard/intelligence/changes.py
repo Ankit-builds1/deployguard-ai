@@ -1,5 +1,6 @@
 """Relate incidents to repository changes and rate the risk of a release."""
 
+import asyncio
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -41,10 +42,18 @@ class GitHubUnavailable(Exception):
 
 
 async def github(client: httpx.AsyncClient, path: str, **params: Any) -> Any:
-    try:
-        response = await client.get(f"https://api.github.com{path}", params=params)
-    except httpx.HTTPError as exc:
-        raise GitHubUnavailable(type(exc).__name__) from None
+    for attempt in range(3):
+        try:
+            response = await client.get(f"https://api.github.com{path}", params=params)
+            break
+        except (OSError, httpx.TransportError) as exc:
+            if attempt == 2:
+                raise GitHubUnavailable(
+                    f"GitHub connection failed after 3 attempts ({type(exc).__name__})"
+                ) from None
+            await asyncio.sleep(0.2 * (attempt + 1))
+        except httpx.HTTPError as exc:
+            raise GitHubUnavailable(type(exc).__name__) from None
     if response.status_code in {401, 403, 404, 429}:
         raise GitHubUnavailable(
             f"GitHub answered {response.status_code}. The repository may be private or missing, "
@@ -52,7 +61,10 @@ async def github(client: httpx.AsyncClient, path: str, **params: Any) -> Any:
         )
     if response.status_code != 200:
         raise GitHubUnavailable(f"GitHub answered {response.status_code}")
-    return response.json()
+    try:
+        return response.json()
+    except ValueError:
+        raise GitHubUnavailable("Invalid JSON response from GitHub") from None
 
 
 def client() -> httpx.AsyncClient:

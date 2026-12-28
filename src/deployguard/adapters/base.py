@@ -26,6 +26,7 @@ class ProbeObservation:
     body_snippet: str = ""
     error_message: str | None = None
     timed_out: bool = False
+    network_failure: bool = False
     platform_api_data: dict[str, Any] = field(default_factory=dict)
 
 

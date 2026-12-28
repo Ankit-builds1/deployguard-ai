@@ -86,7 +86,7 @@ async def probe_endpoint(
         if (
             not obs.dns_resolved
             or (obs.timed_out and platform == "render")
-            or obs.redirect_chain
+            or (obs.redirect_chain and not (obs.timed_out or obs.network_failure))
             or (obs.http_status is not None and (not slow or attempt))
         ):
             break
@@ -220,6 +220,9 @@ async def _probe(
         obs.timed_out = True
         obs.total_response_ms = round(network_ms + (time.perf_counter() - hop_start) * 1000, 2)
         obs.error_message = redact_secrets(f"Timeout: {exc}")
+    except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+        obs.network_failure = True
+        obs.error_message = redact_secrets(str(exc))
     except UnsafeURLError as exc:
         obs.error_message = f"Blocked redirect target: {exc}"
     except Exception as exc:
@@ -595,6 +598,7 @@ def _browser_verdict(
                 "request_errors",
                 "cancelled",
                 "missing_assets",
+                "open_status_polls",
                 "pending_requests",
                 "network_errors",
                 "platform_event_403",

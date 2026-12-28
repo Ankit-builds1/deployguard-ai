@@ -268,12 +268,17 @@ def doctor():
 
 
 @app.command()
-def upgrade(claude: bool = False):
+def upgrade(claude: bool = False, sync_installed: bool = False):
     """Back up SQLite and refresh the skill from the currently running package."""
     init_db()
     root = get_settings().project_root
     backup(root / datetime.now(UTC).strftime("pre-upgrade-%Y%m%d-%H%M%S-%f.db"))
-    install_skill(Path.home() / (".claude" if claude else ".agents") / "skills", upgrade=True)
+    selected = ".claude" if claude else ".agents"
+    install_skill(Path.home() / selected / "skills", upgrade=True)
+    if sync_installed:
+        other = Path.home() / (".agents" if claude else ".claude") / "skills"
+        if (other / "wakequill" / "SKILL.md").is_file():
+            install_skill(other, upgrade=True)
     typer.echo("Restart the client. Update any pinned MCP package version separately.")
 
 

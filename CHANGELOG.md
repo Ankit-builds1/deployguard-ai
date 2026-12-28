@@ -1,5 +1,13 @@
 # Changes
 
+## 0.5.3
+
+- Handle GitHub TLS interruptions and invalid JSON in deployment changes and release comparisons.
+- Retry transient timeouts and connection failures after redirects. Validate each hop again on every attempt.
+- Separate open Streamlit status polls from pending app requests on rendered pages. Allow extra time for WebAssembly downloads.
+- Observe startup API calls for ten seconds and allow up to three additional seconds for late requests.
+- Use upgrade --sync-installed to refresh both installed skill copies with backups.
+
 ## 0.5.2
 
 - Retry generic HTTP timeouts and report unresolved connections consistently across certificate lifetimes. Render retains its separate cold-start checks.
