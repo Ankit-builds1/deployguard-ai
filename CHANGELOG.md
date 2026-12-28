@@ -1,5 +1,13 @@
 # Changes
 
+## 0.5.2
+
+- Retry generic HTTP timeouts and report unresolved connections consistently across certificate lifetimes. Render retains its separate cold-start checks.
+- Observe delayed startup requests and surface failed or unfinished fetches in performance and portfolio reports.
+- Give unavailable apps zero points and exclude unobserved runtime checks from coverage.
+- Look for earlier successful GitHub deployments in the same production environment and flag candidates for review.
+
+
 ## 0.5.1
 
 - Track Streamlit background responses, cancelled requests and network failures separately. Verify content in app frames and Space hosts.

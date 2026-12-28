@@ -17,9 +17,9 @@ class GenericHTTPAdapter(BasePlatformAdapter):
 
         if obs.timed_out:
             return ClassificationResult(
-                state=ApplicationState.DOWN,
-                confidence=0.8,
-                evidence={"reason": "timeout", "error": obs.error_message},
+                state=ApplicationState.UNKNOWN,
+                confidence=0.25,
+                evidence={"reason": "timeout_unverified", "error": obs.error_message},
                 recommended_recovery="transient_retry",
             )
 

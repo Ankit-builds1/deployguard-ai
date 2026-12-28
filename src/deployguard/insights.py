@@ -35,16 +35,28 @@ def score(check):
         passed["tls"] = check.tls_valid
     if check.total_response_ms is not None:
         passed["under_3_seconds"] = check.total_response_ms <= 3000
-    if browser.get("marker") not in (None, "browser_unverified", "asset_load_failed"):
-        passed["rendered"] = browser["marker"] in ("page_rendered", "visible_widget")
-        passed["runtime"] = not (
-            browser.get("page_errors")
+    marker = browser.get("marker")
+    if marker not in (None, "browser_unverified", "asset_load_failed", "network_unverified"):
+        rendered = browser.get("rendered_ok")
+        if rendered is None:
+            rendered = marker in ("page_rendered", "visible_widget")
+        passed["rendered"] = rendered
+        if (
+            rendered
+            or browser.get("page_errors")
             or browser.get("api_errors")
-            or browser["marker"] in ("runtime_error", "error_page")
-        )
+            or marker in ("runtime_error", "error_page")
+        ):
+            passed["runtime"] = not (
+                browser.get("page_errors")
+                or browser.get("api_errors")
+                or marker in ("runtime_error", "error_page")
+            )
     passed["available"] = check.classified_state == "HEALTHY"
+    unavailable = check.classified_state in {"DOWN", "SLEEPING", "AUTH_REQUIRED", "QUOTA_EXHAUSTED"}
     return {
-        "score": round(100 * sum(passed.values()) / 6),
+        "score": 0 if unavailable else round(100 * sum(passed.values()) / 6),
+        "availability_blocked": unavailable,
         "coverage": round(100 * len(passed) / 6),
         "criteria": passed,
         "functional_verification": "not scored",

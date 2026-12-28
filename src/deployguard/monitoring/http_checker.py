@@ -85,7 +85,7 @@ async def probe_endpoint(
         )
         if (
             not obs.dns_resolved
-            or obs.timed_out
+            or (obs.timed_out and platform == "render")
             or obs.redirect_chain
             or (obs.http_status is not None and (not slow or attempt))
         ):
@@ -95,14 +95,20 @@ async def probe_endpoint(
     if (
         obs.http_status is None
         and obs.dns_resolved
-        and not obs.timed_out
-        and not obs.redirect_chain
-        and obs.tls_days_remaining is None
+        and not (obs.timed_out and platform == "render")
+        and not (
+            obs.tls_valid is False
+            and obs.tls_days_remaining is not None
+            and obs.tls_days_remaining < 0
+        )
     ):
         cls = ClassificationResult(
             ApplicationState.UNKNOWN,
             0.25,
-            {"reason": "network_unverified", "error": obs.error_message},
+            {
+                "reason": "timeout_unverified" if obs.timed_out else "network_unverified",
+                "error": obs.error_message,
+            },
         )
     cls.evidence["probe_attempts"] = attempt + 1
     return obs, cls
@@ -567,7 +573,9 @@ def _browser_verdict(
         result.get("page_errors") or result.get("api_errors")
     ):
         state, marker = ApplicationState.DEGRADED, "browser_runtime_errors"
-    if state == ApplicationState.HEALTHY and result.get("network_errors"):
+    if state == ApplicationState.HEALTHY and (
+        result.get("network_errors") or result.get("pending_requests")
+    ):
         state, marker = ApplicationState.UNKNOWN, "network_unverified"
     if result.get("asset_failures") and state not in {
         ApplicationState.DOWN,
@@ -587,6 +595,7 @@ def _browser_verdict(
                 "request_errors",
                 "cancelled",
                 "missing_assets",
+                "pending_requests",
                 "network_errors",
                 "platform_event_403",
                 "framework",
@@ -597,6 +606,7 @@ def _browser_verdict(
             )
             if key in result
         },
+        "rendered_ok": result.get("rendered_ok"),
         "browser_failed": bool(result.get("error")),
         "api_errors": result.get("api_errors", 0),
         "anonymous_profile_404": result.get("anonymous_profile_404", 0),

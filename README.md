@@ -19,7 +19,7 @@
 
 WakeQuill lets your assistant check public deployments from your own computer. It records observations in SQLite, runs browser checks in Chromium and keeps a history of incidents and recovery attempts. Start with one public HTTPS link. No hosted server, cloud database or AI key is required.
 
-## What you can do in 0.5.1
+## What you can do in 0.5.2
 
 | Ask your assistant | What happens |
 | --- | --- |
@@ -31,7 +31,7 @@ WakeQuill lets your assistant check public deployments from your own computer. I
 | Export an HTML report | Write a searchable offline snapshot under the profile reports directory. |
 | Report an incorrect verdict | Preview a local JSON discrepancy record. No automatic issue submission. |
 
-Read [the tool reference](https://github.com/Ankit-builds1/wakequill/blob/main/docs/tools.md) for limits. For local diagnostics, use `uvx --python 3.12 wakequill@0.5.1 doctor`. With the worker stopped, `uvx --python 3.12 wakequill@0.5.1 upgrade --claude` backs up SQLite and installs the skill bundled with this build. It does not update a pinned client configuration. Use `restore BACKUP NEW_DIRECTORY` only with a trusted database snapshot. Review schedules before activating the restored profile. Discovery watches are cleared. Credentials and other configuration files must be restored separately. The `uninstall --claude --confirm` command archives the skill only.
+Read [the tool reference](https://github.com/Ankit-builds1/wakequill/blob/main/docs/tools.md) for limits. For local diagnostics, use `uvx --python 3.12 wakequill@0.5.2 doctor`. With the worker stopped, `uvx --python 3.12 wakequill@0.5.2 upgrade --claude` backs up SQLite and installs the skill bundled with this build. It does not update a pinned client configuration. Use `restore BACKUP NEW_DIRECTORY` only with a trusted database snapshot. Review schedules before activating the restored profile. Discovery watches are cleared. Credentials and other configuration files must be restored separately. The `uninstall --claude --confirm` command archives the skill only.
 
 ### Wake up my apps
 
@@ -40,6 +40,12 @@ Read [the tool reference](https://github.com/Ankit-builds1/wakequill/blob/main/d
 Live recovery is off by default. To opt in, add `"env": {"DEPLOYGUARD_DRY_RUN": "false"}` to the WakeQuill server entry in your MCP client and restart it. This enables live actions for that server, so review existing schedules first. The kill switch still takes precedence. Leave dry run enabled for previews. A normal health check can itself start an idle host.
 
 WakeQuill can click the Streamlit wake button or visit an eligible public free CPU Space. It checks the result before counting a recovery. A runtime crash may need a code fix. For anonymous Streamlit visits, WakeQuill records two same-host responses separately, GET `/api/v2/user/details` returning 404 and POST `/api/v1/app/event/open` returning 403. Check authenticated workflows independently.
+
+### Reading the results
+
+A sleeping or unavailable app scores zero. An inconclusive check has no score. Start with the observed state and coverage. For a demo, verify the specific interaction you plan to show.
+
+The browser waits six seconds after DOM content loads and gives pending fetches and XHR up to two more seconds. A later failure can still escape the check. Use a configured journey for a critical step. GitHub discovery flags earlier successful deployments for review when the latest attempt failed. Confirm that the candidate still serves your app before registering it.
 
 ## Quick start
 
@@ -50,7 +56,7 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/). Run these
 With the Claude Code CLI on your PATH, run this once.
 
 ```sh
-uvx --python 3.12 wakequill@0.5.1 setup --claude
+uvx --python 3.12 wakequill@0.5.2 setup --claude
 ```
 
 Setup creates your local profile, downloads Chromium, installs the skill in `~/.claude/skills/wakequill` and registers a user-level MCP server. Restart Claude Code and check `/mcp`. A fresh profile has no projects. Replace the example below with a public URL you control.
@@ -60,7 +66,7 @@ Setup creates your local profile, downloads Chromium, installs the skill in `~/.
 ### Claude Desktop, Codex and other clients
 
 ```sh
-uvx --python 3.12 wakequill@0.5.1 setup
+uvx --python 3.12 wakequill@0.5.2 setup
 ```
 
 This installs the skill in `~/.agents/skills/wakequill` and prints the MCP configuration. Merge it into your [client settings](#connect-your-mcp-client). Clients that do not load local skills can use the MCP tools directly. Use `--skip-browser` if Chromium is already installed for this Playwright version. Linux may require additional browser libraries.
@@ -70,10 +76,10 @@ This installs the skill in `~/.agents/skills/wakequill` and prints the MCP confi
 Stop the worker first. Back up the profile, then refresh the Claude Code skill.
 
 ```sh
-uvx --python 3.12 wakequill@0.5.1 upgrade --claude
+uvx --python 3.12 wakequill@0.5.2 upgrade --claude
 ```
 
-For other clients using `~/.agents/skills`, omit `--claude`. The command saves a SQLite snapshot and archives the previous skill. Change the package argument in **each** existing MCP entry to `wakequill@0.5.1`, keeping the other arguments and environment settings. Fully quit and reopen the client. Ask it to run `get_scheduler_status` and check that the server reports 0.5.1. New setup entries pin the installed version.
+For other clients using `~/.agents/skills`, omit `--claude`. The command saves a SQLite snapshot and archives the previous skill. Change the package argument in **each** existing MCP entry to `wakequill@0.5.2`, keeping the other arguments and environment settings. Fully quit and reopen the client. Ask it to run `get_scheduler_status` and check that the server reports 0.5.2. New setup entries pin the installed version.
 
 ### Audit a portfolio
 
@@ -110,7 +116,7 @@ These examples launch the server through `uvx`. Choose the format for your clien
 ```toml
 [mcp_servers.wakequill]
 command = "uvx"
-args = ["--python", "3.12", "wakequill@0.5.1", "serve-mcp"]
+args = ["--python", "3.12", "wakequill@0.5.2", "serve-mcp"]
 startup_timeout_sec = 120
 tool_timeout_sec = 900
 ```
@@ -122,7 +128,7 @@ tool_timeout_sec = 900
   "mcpServers": {
     "wakequill": {
       "command": "uvx",
-      "args": ["--python", "3.12", "wakequill@0.5.1", "serve-mcp"]
+      "args": ["--python", "3.12", "wakequill@0.5.2", "serve-mcp"]
     }
   }
 }
@@ -136,7 +142,7 @@ tool_timeout_sec = 900
     "wakequill": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--python", "3.12", "wakequill@0.5.1", "serve-mcp"]
+      "args": ["--python", "3.12", "wakequill@0.5.2", "serve-mcp"]
     }
   }
 }

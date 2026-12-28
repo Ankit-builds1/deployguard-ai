@@ -78,9 +78,13 @@ async def measure(url: str, portfolio: bool = False, check_links: bool = True) -
             except TimeoutError:
                 r = {"error": "timeout"}
             transient = bool(r.get("asset_failures") or r.get("error"))
+            network = bool(r.get("network_errors") or r.get("pending_requests"))
             observations.append(
                 dict(
                     metrics=r.get("metrics"),
+                    network_errors=r.get("network_errors", 0),
+                    pending_requests=r.get("pending_requests", 0),
+                    dependencies=r.get("dependencies", []),
                     error_kind=error_kind(str(r.get("error", ""))),
                     attempts=r.get("attempts", 1),
                     failed_assets=len(r.get("asset_failures", [])),
@@ -91,6 +95,8 @@ async def measure(url: str, portfolio: bool = False, check_links: bool = True) -
                     if transient
                     else "runtime_errors"
                     if r.get("api_errors") or r.get("page_errors") or r.get("runtime_error")
+                    else "network_or_browser_unverified"
+                    if network
                     else "rendered"
                     if r.get("rendered_ok")
                     else "unverified",
@@ -117,7 +123,11 @@ def compare_pages(pages: dict) -> dict:
         for mode in ("desktop", "mobile"):
             sample = page[mode][-1]
             metrics = sample.get("metrics")
-            if not metrics or not sample["rendered"]:
+            if (
+                not metrics
+                or not sample["rendered"]
+                or sample["diagnosis"] == "network_or_browser_unverified"
+            ):
                 incomplete.append({"url": url, "mode": mode})
                 continue
             for value in metrics["cgpa_mentions"]:

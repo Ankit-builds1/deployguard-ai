@@ -221,6 +221,7 @@ class Inventory:
                 )
                 if deployments:
                     seen = set()
+                    checked: dict[str, int] = {}
                     for d in deployments.json():
                         env = str(d.get("environment", "")).lower()
                         if (
@@ -232,7 +233,8 @@ class Inventory:
                             )
                         ):
                             continue
-                        seen.add(env)
+                        # A failed deployment can leave the previous production URL active.
+                        checked[env] = checked.get(env, 0) + 1
                         status = await self.read(
                             client,
                             base + f"/deployments/{int(d['id'])}/statuses",
@@ -244,7 +246,22 @@ class Inventory:
                             and (events := status.json())
                             and events[0].get("state") == "success"
                         ):
-                            self.add(events[0].get("environment_url"), "deployment", repo)
+                            candidate = events[0].get("environment_url")
+                            try:
+                                key = (
+                                    normalize(candidate)[0] if isinstance(candidate, str) else None
+                                )
+                            except ValueError:
+                                continue
+                            self.add(candidate, "deployment", repo)
+                            if key and key in self.items:
+                                seen.add(env)
+                                if checked[env] > 1:
+                                    self.items[key]["previous_success"] = {
+                                        "environment": env,
+                                        "created_at": events[0].get("created_at"),
+                                        "review_required": True,
+                                    }
                 self.repositories += 1
                 self.progress["resume_offset"] = index + 1
             if "next" not in r.links and len(rows) < 100:

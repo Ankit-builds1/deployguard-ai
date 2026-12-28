@@ -35,7 +35,7 @@ def test_all_adapters_edge_cases():
                 url="https://x.com", platform="generic", dns_resolved=True, timed_out=True
             )
         ).state
-        == ApplicationState.DOWN
+        == ApplicationState.UNKNOWN
     )
     assert (
         gen.classify(

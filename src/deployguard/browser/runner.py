@@ -175,13 +175,25 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
             assets: list[str] = []
             dependencies: list[str] = []
 
-            def telemetry(request):
-                if urlparse(request.url).hostname in {
+            pending = set()
+
+            def is_analytics(request):
+                return urlparse(request.url).hostname in {
                     "cdn.segment.com",
                     "www.google-analytics.com",
                     "api.segment.io",
                     "www.googletagmanager.com",
-                }:
+                }
+
+            def started(request):
+                if request.resource_type in {"xhr", "fetch"} and not is_analytics(request):
+                    pending.add(request)
+
+            page.on("request", started)
+            page.on("requestfinished", pending.discard)
+
+            def telemetry(request):
+                if is_analytics(request):
                     failures["analytics_errors"] += 1
                     return True
                 return False
@@ -207,6 +219,7 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
             page.on("pageerror", page_error)
 
             def network_failure(request):
+                pending.discard(request)
                 if telemetry(request):
                     return
                 if request.failure == "net::ERR_ABORTED":
@@ -252,6 +265,7 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
 
             framework = "generic"
             for _attempt in range(3):
+                pending.clear()
                 request_errors.clear()
                 failures.update(avatar_404=0, missing_assets=0, cancelled=0, analytics_errors=0)
                 assets.clear()
@@ -270,7 +284,12 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
                         raise
                     await asyncio.sleep(0.5)
                     continue
-                await page.wait_for_timeout(2500)
+                # Allow delayed startup calls, then give in-flight fetches a bounded grace period.
+                await page.wait_for_timeout(6000)
+                for _ in range(20):
+                    if not pending:
+                        break
+                    await page.wait_for_timeout(100)
                 if (not assets and not failures["network_errors"]) or click_wake_if_sleeping:
                     break
             if (
@@ -346,6 +365,7 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
                     )
             rendered_ok = rendered_ok and not sleep_detected
             metrics = await page.evaluate(METRICS) if lab else None
+            failures["pending_requests"] = len(pending)
             page.remove_listener("requestfailed", network_failure)
             page.remove_listener("response", response_error)
             await context.close()
