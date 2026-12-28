@@ -3,7 +3,7 @@
 import asyncio
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urldefrag, urljoin
+from urllib.parse import urldefrag, urljoin, urlsplit
 
 import httpx
 
@@ -40,10 +40,27 @@ def extract_links(html: str, base_url: str) -> list[str]:
 
 
 async def safe_get(client: httpx.AsyncClient, url: str) -> tuple[int, str, str]:
+    for attempt in range(3):
+        try:
+            return await _get(client, url)
+        except (OSError, httpx.TransportError):
+            if attempt == 2:
+                raise
+            await asyncio.sleep(0.2 * (attempt + 1))
+    raise RuntimeError("Retry exhaustion")
+
+
+async def _get(client: httpx.AsyncClient, url: str) -> tuple[int, str, str]:
     """GET with each redirect target checked before it is requested."""
     for _ in range(MAX_REDIRECTS + 1):
         await asyncio.to_thread(validate_public_url, url, True)
-        async with client.stream("GET", url) as response:
+        async with client.stream(
+            "GET",
+            url,
+            headers={"Accept-Encoding": "gzip, deflate, br"}
+            if urlsplit(url).path.endswith(".css")
+            else {},
+        ) as response:
             if response.is_redirect and "location" in response.headers:
                 url = urljoin(url, response.headers["location"])
                 continue
@@ -65,7 +82,7 @@ async def check_page_links(url: str, limit: int = 25, rendered: bool = False) ->
             status, final_url, html = await safe_get(client, url)
         except UnsafeURLError as exc:
             return {"url": url, "ok": False, "error": str(exc)}
-        except httpx.HTTPError as exc:
+        except (OSError, httpx.HTTPError) as exc:
             return {"url": url, "ok": False, "error": type(exc).__name__}
         parser = _LinkParser()
         parser.feed(html)
@@ -91,13 +108,13 @@ async def check_page_links(url: str, limit: int = 25, rendered: bool = False) ->
             async with gate:
                 for attempt in range(3):
                     try:
-                        code, _, _ = await safe_get(client, link)
+                        code, _, _ = await _get(client, link)
                         break
                     except UnsafeURLError as exc:
                         if not str(exc).startswith(("DNS resolution failed", "No IP addresses")):
                             return {"link": link, "problem": "blocked_or_unresolvable"}
                         problem = "unverified_dns"
-                    except httpx.HTTPError as exc:
+                    except (OSError, httpx.HTTPError) as exc:
                         problem = (
                             "unverified_timeout"
                             if isinstance(exc, httpx.TimeoutException)

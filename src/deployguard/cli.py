@@ -228,7 +228,7 @@ def setup(claude: bool = False, skip_browser: bool = False):
     else:
         install_skill(directory)
     uvx = shutil.which("uvx") or "uvx"
-    args = ["--python", "3.12", "wakequill", "serve-mcp"]
+    args = ["--python", "3.12", f"wakequill@{__version__}", "serve-mcp"]
     if claude and (client := shutil.which("claude")):
         result = subprocess.run(  # nosec B603
             [

@@ -156,6 +156,9 @@ async def get_project(slug: str) -> dict[str, Any]:
             p = await session.scalar(
                 select(Project).where(Project.slug == slug).options(selectinload(Project.endpoints))
             )
+            from deployguard.registry import options
+
+            retired = (await options(session))["retired"]
             if p is None:
                 return {"error": f"Project '{slug}' not found"}
             return {
@@ -174,6 +177,9 @@ async def get_project(slug: str) -> dict[str, Any]:
                         else ep.current_state,
                         "last_observed_state": ep.current_state,
                         "confidence": ep.state_confidence,
+                        "enabled": p.enabled and ep.enabled,
+                        "approved": p.approved and ep.approved,
+                        "retired": ep.url in retired,
                         "consecutive_failures": ep.consecutive_failures,
                     }
                     for ep in p.endpoints
@@ -802,7 +808,27 @@ async def get_dependency_impact(target: str) -> dict[str, Any]:
     """Show what is affected if a platform, service or project fails, such as neon or render."""
     from deployguard.analytics.impact import impact_of
 
-    return impact_of(target)
+    await _ensure_ready()
+    result = impact_of(target)
+    async with get_session() as session:
+        rows = await session.execute(
+            select(Project.slug, HealthCheck.evidence)
+            .join(DeploymentEndpoint, DeploymentEndpoint.project_id == Project.id)
+            .join(HealthCheck, HealthCheck.endpoint_id == DeploymentEndpoint.id)
+            .order_by(HealthCheck.id.desc())
+            .limit(500)
+        )
+        observed = sorted(
+            {
+                slug
+                for slug, e in rows
+                if target.lower() in (e.get("browser") or {}).get("dependencies", [])
+            }
+        )
+    if observed:
+        result.pop("error", None)
+        result["observed_failed_requests_from"] = observed
+    return result
 
 
 @mcp.tool(annotations=WRITES)
@@ -856,12 +882,19 @@ async def run_user_journey(name: str) -> dict[str, Any]:
 
 
 async def _journey(journey) -> dict[str, Any]:
-    from deployguard.browser.journeys import run_journey
-    from deployguard.scheduler.lease import cycle
+    from filelock import Timeout
 
-    async with cycle("journey") as report:
-        if "job_id" not in report:
-            return report
+    from deployguard.browser.journeys import run_journey
+    from deployguard.registry import profile_lock
+
+    if get_settings().kill_switch:
+        return {"status": "skipped", "reason": "kill_switch_enabled"}
+    lock = profile_lock()
+    try:
+        lock.acquire()
+    except Timeout:
+        return {"status": "skipped_locked"}
+    try:
         async with get_session() as session:
             match = await session.scalar(
                 select(DeploymentEndpoint.id)
@@ -877,9 +910,18 @@ async def _journey(journey) -> dict[str, Any]:
             )
             if not match:
                 return {"error": "Inactive or unapproved journey"}
-        result = await run_journey(journey)
-        report["journeys"] = [result]
-        return result
+        if journey.name == "verify-content":
+            return await run_journey(journey)
+        from deployguard.scheduler.lease import _locked
+
+        async with _locked("journey") as report:
+            if "job_id" not in report:
+                return report
+            result = await run_journey(journey)
+            report["journeys"] = [result]
+            return result
+    finally:
+        lock.release()
 
 
 @mcp.tool(annotations=READS)

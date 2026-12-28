@@ -75,6 +75,14 @@ In `manage_registry`, preview `repository` with a slug and repo or `edit` with o
 
 For a client-rendered site pass `rendered=true` to `check_broken_links`. Review the unverified list separately from confirmed HTTP failures.
 
+## 0.5.1 audit notes
+
+- `verify_page_content` checks the public Space host or Streamlit app container. It counts separately in `content_checks`. A text match cannot establish prediction quality or login behavior.
+- `get_project` labels retired and disabled addresses. Review trailing slash variants before changing a URL. Limit previews show usage and both limits. A retirement request for an unknown URL skips it.
+- `get_dependency_impact` includes matching failed hosts from the last 500 checks. A failed request alone cannot prove a dependency caused an outage.
+- DNS and transport problems may yield UNKNOWN. Inspect browser request counts and asset failures before diagnosing a deployment. A confirmed missing script or stylesheet can degrade a page. Missing Hugging Face organization avatars on Space pages, optional analytics failures and cancelled requests have separate counters.
+- Reports retain the landing page HTTP status and show provider stage and application HTTP status where available. A Space can return a successful landing page while the runtime is down.
+
 ## 0.5 behavior
 
 - `wake_my_apps` accepts slugs or project filters (priority and tag). It visits every active endpoint of each matching project once per cycle, with retries when needed. A tag on a project can cover several platforms. Dry run and the kill switch block this command. Only supported Streamlit apps and eligible free CPU Spaces get explicit wake attempts. Report ordinary startup separately from verified wake actions.

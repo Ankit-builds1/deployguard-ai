@@ -1,6 +1,7 @@
 """Playwright headless Chromium readiness and non-destructive functional checks."""
 
 import asyncio
+import re
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -46,6 +47,31 @@ def anonymous_profile_missing(target: str, request_url: str, status: int, method
         and parsed.hostname == host
         and parsed.scheme == "https"
         and parsed.path == "/api/v2/user/details"
+    )
+
+
+def missing_space_avatar(target: str, request_url: str, status: int, method: str) -> bool:
+    r = urlparse(request_url)
+    return (
+        status == 404
+        and method == "GET"
+        and (urlparse(target).hostname or "").endswith(".hf.space")
+        and r.hostname == "huggingface.co"
+        and r.scheme == "https"
+        and bool(re.fullmatch(r"/api/organizations/[\w.-]+/avatar", r.path))
+    )
+
+
+def platform_event_denied(target: str, request_url: str, status: int, method: str) -> bool:
+    host = urlparse(target).hostname or ""
+    r = urlparse(request_url)
+    return (
+        host.endswith(".streamlit.app")
+        and r.hostname == host
+        and r.scheme == "https"
+        and r.path == "/api/v1/app/event/open"
+        and method == "POST"
+        and status == 403
     )
 
 
@@ -106,6 +132,7 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
     console_errors: list[str] = []
     sleep_detected = False
     rendered_ok = False
+    request_errors: list[dict] = []
     wake_clicked = False
     runtime_error = False
     seen = ""
@@ -148,35 +175,72 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
             assets: list[str] = []
             dependencies: list[str] = []
 
-            def api_error(request):
+            def telemetry(request):
+                if urlparse(request.url).hostname in {
+                    "cdn.segment.com",
+                    "www.google-analytics.com",
+                    "api.segment.io",
+                    "www.googletagmanager.com",
+                }:
+                    failures["analytics_errors"] += 1
+                    return True
+                return False
+
+            def api_error(request, status=0):
                 parsed = urlparse(request.url)
                 host = parsed.hostname or ""
                 if not host:
                     return
-                if request.resource_type in {"xhr", "fetch"}:
+                if len(request_errors) < 12:
+                    request_errors.append(
+                        {"host": host, "status": status, "type": request.resource_type}
+                    )
+                if request.resource_type in {"xhr", "fetch", "eventsource"}:
                     failures["api_errors"] += 1
                     if host not in dependencies and len(dependencies) < 20:
                         dependencies.append(host)
-                elif (
-                    request.resource_type in {"script", "stylesheet"}
-                    and host == urlparse(url).hostname
-                    and len(assets) < 10
-                ):
+                elif request.resource_type in {"script", "stylesheet"} and len(assets) < 10:
+                    if status in (404, 410):
+                        failures["missing_assets"] += 1
                     assets.append(redact_secrets(host + parsed.path[:180]))
 
             page.on("pageerror", page_error)
-            page.on("requestfailed", api_error)
+
+            def network_failure(request):
+                if telemetry(request):
+                    return
+                if request.failure == "net::ERR_ABORTED":
+                    failures["cancelled"] += 1
+                    return
+                if request.resource_type in {"xhr", "fetch", "eventsource"}:
+                    failures["network_errors"] += 1
+                    host = urlparse(request.url).hostname
+                    if host and host not in dependencies and len(dependencies) < 20:
+                        dependencies.append(host)
+                else:
+                    api_error(request)
+
+            page.on("requestfailed", network_failure)
 
             def response_error(response):
                 if response.status < 400:
                     return
                 request = response.request
+                if telemetry(request):
+                    return
+                if missing_space_avatar(url, request.url, response.status, request.method):
+                    failures["avatar_404"] += 1
+                    return
                 if request.resource_type in {"xhr", "fetch"} and anonymous_profile_missing(
                     url, request.url, response.status, request.method
                 ):
                     failures["anonymous_profile_404"] += 1
+                elif request.resource_type in {"xhr", "fetch"} and platform_event_denied(
+                    url, request.url, response.status, request.method
+                ):
+                    failures["platform_event_403"] += 1
                 else:
-                    api_error(request)
+                    api_error(request, response.status)
 
             page.on("response", response_error)
             page.on(
@@ -188,12 +252,26 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
 
             framework = "generic"
             for _attempt in range(3):
+                request_errors.clear()
+                failures.update(avatar_404=0, missing_assets=0, cancelled=0, analytics_errors=0)
                 assets.clear()
                 dependencies.clear()
-                failures.update(page_errors=0, api_errors=0, anonymous_profile_404=0)
-                response = await page.goto(url, wait_until="domcontentloaded", timeout=25000)
-                await page.wait_for_timeout(1500)
-                if not assets or click_wake_if_sleeping:
+                failures.update(
+                    network_errors=0,
+                    platform_event_403=0,
+                    page_errors=0,
+                    api_errors=0,
+                    anonymous_profile_404=0,
+                )
+                try:
+                    response = await page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                except Exception as exc:
+                    if click_wake_if_sleeping or _attempt == 2 or "net::ERR_" not in str(exc):
+                        raise
+                    await asyncio.sleep(0.5)
+                    continue
+                await page.wait_for_timeout(2500)
+                if (not assets and not failures["network_errors"]) or click_wake_if_sleeping:
                     break
             if (
                 scenario_name == "streamlit_default"
@@ -268,6 +346,8 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
                     )
             rendered_ok = rendered_ok and not sleep_detected
             metrics = await page.evaluate(METRICS) if lab else None
+            page.remove_listener("requestfailed", network_failure)
+            page.remove_listener("response", response_error)
             await context.close()
             await browser.close()
     except Exception as exc:
@@ -285,6 +365,7 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
         "url": url,
         "scenario_name": scenario_name,
         **failures,
+        "request_errors": request_errors,
         "metrics": metrics,
         "framework": framework,
         "asset_failures": assets,

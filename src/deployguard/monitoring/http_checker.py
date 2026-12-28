@@ -61,12 +61,54 @@ async def _fetch_hf_space_stage(
                 "host": data.get("host") or data.get("subdomain"),
                 "id": data.get("id"),
             }
-    except (httpx.HTTPError, ValueError, AttributeError):
+    except (httpx.HTTPError, OSError, ValueError, AttributeError):
         return {}
     return {}
 
 
 async def probe_endpoint(
+    url: str,
+    platform: str,
+    expected_status: int = 200,
+    client: httpx.AsyncClient | None = None,
+    timeout_seconds: float | None = None,
+    max_response_bytes: int | None = None,
+) -> tuple[ProbeObservation, ClassificationResult]:
+    for attempt in range(3):
+        obs, cls = await _probe(
+            url, platform, expected_status, client, timeout_seconds, max_response_bytes
+        )
+        slow = (
+            platform == "vercel"
+            and obs.http_status == expected_status
+            and (obs.total_response_ms or 0) > 5000
+        )
+        if (
+            not obs.dns_resolved
+            or obs.timed_out
+            or obs.redirect_chain
+            or (obs.http_status is not None and (not slow or attempt))
+        ):
+            break
+        if attempt < 2:
+            await asyncio.sleep(0.2 * (attempt + 1))
+    if (
+        obs.http_status is None
+        and obs.dns_resolved
+        and not obs.timed_out
+        and not obs.redirect_chain
+        and obs.tls_days_remaining is None
+    ):
+        cls = ClassificationResult(
+            ApplicationState.UNKNOWN,
+            0.25,
+            {"reason": "network_unverified", "error": obs.error_message},
+        )
+    cls.evidence["probe_attempts"] = attempt + 1
+    return obs, cls
+
+
+async def _probe(
     url: str,
     platform: str,
     expected_status: int = 200,
@@ -87,8 +129,11 @@ async def probe_endpoint(
     except UnsafeURLError as exc:
         obs.dns_resolved = False
         obs.error_message = str(exc)
-        adapter = get_adapter(platform)
-        return obs, adapter.classify(obs)
+        return obs, ClassificationResult(
+            ApplicationState.UNKNOWN,
+            0.25,
+            {"reason": "dns_or_policy_unverified", "error": str(exc)},
+        )
 
     if validated.scheme == "https":
         tls_info = await check_tls_certificate(validated.hostname, validated.port)
@@ -218,8 +263,16 @@ def needs_browser(ep: DeploymentEndpoint, cls: ClassificationResult) -> bool:
     """An HTTP success is only a candidate for HEALTHY. Running Spaces also need a browser."""
     if ep.platform == "huggingface":
         return cls.evidence.get("hf_stage") in {"RUNNING", "RUNNING_BUILDING"}
+    if ep.platform == "render" and cls.evidence.get("note") == SLOW_SUCCESS:
+        return True
     if ep.platform == "streamlit":
         return cls.evidence.get("reason") == "browser_required"
+    if (
+        ep.platform == "vercel"
+        and cls.evidence.get("http_status") == 200
+        and (cls.evidence.get("total_response_ms") or 0) > 5000
+    ):
+        return True
     return cls.state == ApplicationState.HEALTHY
 
 
@@ -514,12 +567,28 @@ def _browser_verdict(
         result.get("page_errors") or result.get("api_errors")
     ):
         state, marker = ApplicationState.DEGRADED, "browser_runtime_errors"
-    if result.get("asset_failures"):
-        state, marker = ApplicationState.UNKNOWN, "asset_load_failed"
+    if state == ApplicationState.HEALTHY and result.get("network_errors"):
+        state, marker = ApplicationState.UNKNOWN, "network_unverified"
+    if result.get("asset_failures") and state not in {
+        ApplicationState.DOWN,
+        ApplicationState.SLEEPING,
+        ApplicationState.WAKING,
+    }:
+        if result.get("missing_assets"):
+            state, marker = ApplicationState.DEGRADED, "asset_missing"
+        else:
+            state, marker = ApplicationState.UNKNOWN, "asset_load_failed"
     browser = {
         **{
             key: result[key]
             for key in (
+                "avatar_404",
+                "analytics_errors",
+                "request_errors",
+                "cancelled",
+                "missing_assets",
+                "network_errors",
+                "platform_event_403",
                 "framework",
                 "dependencies",
                 "asset_failures",
@@ -528,6 +597,7 @@ def _browser_verdict(
             )
             if key in result
         },
+        "browser_failed": bool(result.get("error")),
         "api_errors": result.get("api_errors", 0),
         "anonymous_profile_404": result.get("anonymous_profile_404", 0),
         "page_errors": result.get("page_errors", 0),

@@ -107,6 +107,9 @@ async def register(items: list[dict], *, preview=False) -> dict:
     with profile_lock():
         async with get_session() as session:
             cfg = await options(session)
+            aliases = {
+                u.rstrip("/"): u for u in await session.scalars(select(DeploymentEndpoint.url))
+            }
             saved = []
             seen: dict[str, str] = {}
             skipped: list[dict] = []
@@ -129,6 +132,12 @@ async def register(items: list[dict], *, preview=False) -> dict:
                         "Use a short lowercase slug containing letters, digits and dashes"
                     )
                 url, platform = normalize(item["url"])
+                alias = aliases.setdefault(url.rstrip("/"), url)
+                if alias != url:
+                    skipped.append(
+                        {"url": url, "reason": "trailing_slash_variant", "existing": alias}
+                    )
+                    continue
                 if url in cfg["retired"]:
                     skipped.append({"url": url, "reason": "retired"})
                     continue

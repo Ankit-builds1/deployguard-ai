@@ -1,5 +1,13 @@
 # Changes
 
+## 0.5.1
+
+- Track Streamlit background responses, cancelled requests and network failures separately. Verify content in app frames and Space hosts.
+- Validate translated IPv4 destinations on NAT64 networks. Retry transient connections and slow Vercel responses.
+- Keep content checks out of monthly cycles. Flag interrupted runs, retired addresses, duplicate paths and possible Vercel build URLs.
+- Show provider stage and app HTTP status in exports. Pin MCP setup to the installed package version.
+
+
 ## 0.5.0
 
 - Preview and run one batch of approved checks and verify permitted wake attempts.

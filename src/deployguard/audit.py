@@ -58,6 +58,10 @@ async def export(format: str = "markdown") -> dict:
                     state=state,
                     last_state=h.classified_state if h else "",
                     http=h.http_status if h else "",
+                    app_http_status=(h.evidence.get("browser") or {}).get("app_http_status")
+                    if h
+                    else None,
+                    provider_stage=h.evidence.get("hf_stage", "") if h else "",
                     checked_utc=h.checked_at.isoformat() if h else "",
                     browser=(h.evidence.get("browser") or {}).get("marker", "") if h else "",
                 )
@@ -73,7 +77,17 @@ async def export(format: str = "markdown") -> dict:
     path = root / (
         now.strftime("audit-%Y%m%d-%H%M%S-%f.") + ("md" if format == "markdown" else format)
     )
-    fields = ["project", "url", "state", "last_state", "http", "checked_utc", "browser"]
+    fields = [
+        "project",
+        "url",
+        "state",
+        "last_state",
+        "http",
+        "app_http_status",
+        "provider_stage",
+        "checked_utc",
+        "browser",
+    ]
     with path.open("x", encoding="utf8", newline="") as f:
         if format == "html":
             from deployguard.dashboard import render

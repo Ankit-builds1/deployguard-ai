@@ -35,6 +35,7 @@ tr:hover{{background:#182839}}th{{color:#94abc5}}
 <select id=filter aria-label="Filter by state"><option value="">All states</option>
 {options}</select>
 <div><table><thead><tr><th>Project<th>URL<th>State<th>Last result<th>HTTP
+<th>App HTTP<th>Provider stage
 <th>Checked UTC<th>Browser<th>Points<th>Coverage %
 </tr></thead><tbody>{table}</tbody></table></div>
 <script>

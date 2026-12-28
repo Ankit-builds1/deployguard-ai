@@ -17,6 +17,20 @@ from deployguard.registry import profile_lock
 async def usage() -> dict:
     settings = get_settings()
     now = datetime.now(UTC)
+    try:
+        with profile_lock():
+            async with get_session() as session:
+                await session.execute(
+                    update(JobExecution)
+                    .where(
+                        JobExecution.job_name == "scheduled_health_check",
+                        JobExecution.status == "running",
+                    )
+                    .values(status="expired", finished_at=now)
+                )
+                await session.commit()
+    except Timeout:
+        pass
     async with get_session() as session:
         jobs = select(JobExecution).where(JobExecution.job_name == "scheduled_health_check")
         last = await session.scalar(jobs.order_by(JobExecution.id.desc()))
@@ -31,6 +45,13 @@ async def usage() -> dict:
         heartbeat = settings.project_root / "watch.heartbeat"
         return {
             "cycles": count,
+            "content_checks": await session.scalar(
+                select(func.count(JobExecution.id)).where(
+                    JobExecution.job_name == "journey:verify-content",
+                    JobExecution.started_at
+                    >= now.replace(day=1, hour=0, minute=0, second=0, microsecond=0),
+                )
+            ),
             "cycle_limit": settings.monthly_cycles,
             "keep_alive_enabled": False,
             "watcher_recent": heartbeat.exists()

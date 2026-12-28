@@ -47,23 +47,31 @@ class Inventory:
     async def read(self, client, path, params=None, *, scope="account", raw=False, optional=False):
         if self.requests >= MAX_REQUESTS:
             raise StopInventory("request limit reached")
-        self.requests += 1
         headers = {"Accept": "application/vnd.github.raw+json" if raw else "application/json"}
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
-        r = await client.get(
-            "https://" + HOSTS[self.provider] + path,
-            params=params,
-            headers=headers,
-            follow_redirects=False,
-        )
+        for attempt in range(3):
+            try:
+                if self.requests >= MAX_REQUESTS:
+                    raise StopInventory("request limit reached")
+                self.requests += 1
+                r = await client.get(
+                    "https://" + HOSTS[self.provider] + path,
+                    params=params,
+                    headers=headers,
+                    follow_redirects=False,
+                )
+                break
+            except (OSError, httpx.TransportError):
+                if attempt == 2:
+                    raise
+
+                await asyncio.sleep(0.25 * (attempt + 1))
         if self.provider == "github":
             for name in ("remaining", "reset"):
                 if value := r.headers.get("x-ratelimit-" + name):
                     self.progress[name] = value
-            if r.status_code in {403, 429} and (
-                r.status_code == 429 or self.progress.get("remaining") == "0"
-            ):
+            if not r.is_success and (r.status_code == 429 or self.progress.get("remaining") == "0"):
                 raise StopInventory(
                     "GitHub quota exhausted. Resume after reset or configure GITHUB_TOKEN."
                 )
@@ -90,6 +98,10 @@ class Inventory:
         except ValueError:
             return
         host = urlsplit(link).hostname or ""
+        if source == "readme" and urlsplit(link).path.lower().endswith(
+            (".pdf", ".zip", ".png", ".jpg", ".svg")
+        ):
+            return
         if "." not in host or host.endswith((".local", ".internal", ".localhost")):
             return
         if any(
@@ -124,6 +136,8 @@ class Inventory:
         item = self.items.setdefault(
             link, {"url": link, "platform": platform, "source": key, "sources": [], "repo": None}
         )
+        if platform == "vercel" and re.search(r"-[a-z0-9]{9}-[a-z0-9-]+\.vercel\.app$", host):
+            item["possible_build_url"] = True
         item["occurrences"] = item.get("occurrences", 0) + 1
         mentions = item.setdefault("mentions", [])
         evidence = item.setdefault("repo_evidence", {})
@@ -188,7 +202,7 @@ class Inventory:
                     continue
 
                 base = "/repos/" + repo
-                if row.get("has_pages"):
+                if row.get("has_pages") is True:
                     pages = await self.read(client, base + "/pages", scope=repo)
                     if pages:
                         self.add(pages.json().get("html_url"), "pages", repo)
@@ -395,7 +409,7 @@ async def discover(
             inv.issue(str(exc))
         except (
             httpx.HTTPError,
-            TimeoutError,
+            OSError,
             ValueError,
             KeyError,
             TypeError,
@@ -420,7 +434,32 @@ async def discover(
             ).all()
         }
         slugs = set((await session.scalars(select(Project.slug))).all())
+    for url in list(items):
+        parsed = urlsplit(url)
+        path = parsed.path.lower().rstrip("/")
+        if path in {"/health", "/api/health", "/api/compare"} and url not in existing:
+            root = parsed._replace(path="/").geturl()
+            if root in items:
+                items[root].setdefault("paths", []).append(parsed.path)
+                items[root]["occurrences"] += items.pop(url)["occurrences"]
+    for url, item in list(items.items()):
+        if item.get("possible_build_url") and item["repo"] and url not in existing:
+            alias = next(
+                (
+                    other
+                    for other in items.values()
+                    if other["repo"] == item["repo"]
+                    and other["platform"] == "vercel"
+                    and not other.get("possible_build_url")
+                    and any(s.endswith((":homepage", ":production")) for s in other["sources"])
+                ),
+                None,
+            )
+            if alias:
+                alias.setdefault("build_urls", []).append(url)
+                alias["occurrences"] += items.pop(url)["occurrences"]
     group_pages(items, set(existing))
+    items = dict(sorted(items.items(), key=lambda entry: bool(entry[1].get("possible_build_url"))))
     for link, item in sorted(items.items()):
         pair = existing.get(link)
         if pair:

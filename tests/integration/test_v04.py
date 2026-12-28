@@ -28,7 +28,7 @@ from deployguard.scheduler.lease import usage
     ("page", "marker"),
     [
         ("asset", "asset_load_failed"),
-        ("api", "browser_runtime_errors"),
+        ("api", "network_unverified"),
         ("streamlit", "page_rendered"),
         ("gradio", "page_rendered"),
     ],
@@ -153,7 +153,7 @@ async def test_rendered_links(monkeypatch):
     get = AsyncMock(
         side_effect=[(200, url, '<img src="/a.png">')] + [httpx.ConnectError("offline")] * 3
     )
-    monkeypatch.setattr(links, "safe_get", get)
+    monkeypatch.setattr(links, "_get", get)
     monkeypatch.setattr(
         runner,
         "run_smoke_test",

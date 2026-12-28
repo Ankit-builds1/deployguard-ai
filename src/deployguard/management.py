@@ -86,7 +86,7 @@ async def manage(
                         for e, p in rows
                     ],
                 }
-            changes = []
+            changes: list[dict] = []
             if action == "repository":
                 project = await session.scalar(select(Project).where(Project.slug == slug))
                 if (
@@ -106,6 +106,13 @@ async def manage(
                     or limit < sum(ep.approved and ep.url not in retired for ep, p in rows)
                 ):
                     raise ValueError("Choose 1–250, covering all approved endpoints")
+                changes.append(
+                    {
+                        "before": cfg["limit"],
+                        "after": limit,
+                        "used": sum(ep.approved and ep.url not in retired for ep, p in rows),
+                    }
+                )
                 cfg["limit"] = limit
             elif action in {
                 "pause",
@@ -130,7 +137,10 @@ async def manage(
                 for raw in dict.fromkeys(urls):
                     url = raw if raw in existing else normalize(raw)[0]
                     pair = existing.get(url)
-                    if not pair and action not in {"retire", "restore"}:
+                    if not pair and action == "retire":
+                        changes.append({"url": url, "registered": False, "skipped": True})
+                        continue
+                    if not pair and action not in {"restore"}:
                         raise ValueError("Unknown endpoint")
                     if action == "retire":
                         retired.add(url)

@@ -73,18 +73,62 @@ def load_journeys(path: Path | None = None) -> list[Journey]:
 
 
 async def walk(page: Any, journey: Journey) -> None:
-    host = urlparse(journey.url).hostname
+    from deployguard.monitoring.http_checker import app_url
+
+    content = journey.name == "verify-content"
+    target_url = await app_url(journey.url) if content else journey.url
+    host = urlparse(target_url).hostname or ""
     for step in journey.steps:
         try:
             if step.open is not None:
                 response = await page.goto(
-                    urljoin(journey.url, step.open),
+                    target_url if content else urljoin(journey.url, step.open),
                     wait_until="domcontentloaded",
                     timeout=STEP_TIMEOUT_MS * 2,
                 )
+                if content and host.endswith(".onrender.com"):
+                    for _ in range(6):
+                        if urlparse(page.url).hostname != host:
+                            raise AssertionError("left_site")
+                        body = (await page.inner_text("body", timeout=2500)).lower()
+                        if (
+                            response
+                            and response.ok
+                            and not any(
+                                s in body
+                                for s in (
+                                    "loading your service",
+                                    "service waking up",
+                                    "service is starting",
+                                )
+                            )
+                        ):
+                            break
+                        if response and response.status not in {200, 502, 503, 504}:
+                            break
+                        await asyncio.sleep(4)
+                        response = await page.reload(wait_until="domcontentloaded", timeout=15000)
                 if response is None or not response.ok:
                     raise AssertionError(f"http_{response.status if response else 'none'}")
             elif step.see is not None:
+                if content and host.endswith(".streamlit.app"):
+                    for _ in range(50):
+                        found = False
+                        for frame in page.frames:
+                            if urlparse(frame.url).hostname != host:
+                                continue
+                            app = frame.locator('[data-testid="stAppViewContainer"]')
+                            if await app.get_by_text(step.see).first.is_visible():
+                                found = True
+                                break
+                        if found:
+                            break
+                        await asyncio.sleep(0.5)
+                    else:
+                        raise AssertionError("app_text_not_visible")
+                    if urlparse(page.url).hostname != host:
+                        raise AssertionError("left_site")
+                    continue
                 target = page.get_by_text(step.see).locator("visible=true").first
                 await target.wait_for(state="visible", timeout=STEP_TIMEOUT_MS)
             else:
@@ -139,7 +183,10 @@ async def run_journey(journey: Journey) -> dict[str, Any]:
         "reason": None,
     }
     try:
-        await in_browser_loop(lambda: _in_chromium(journey), JOURNEY_SECONDS)
+        await in_browser_loop(
+            lambda: _in_chromium(journey),
+            150 if journey.name == "verify-content" else JOURNEY_SECONDS,
+        )
     except StepFailed as exc:
         result.update(passed=False, failed_step=exc.step, reason=exc.reason)
     except Exception as exc:

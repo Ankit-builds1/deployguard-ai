@@ -120,6 +120,19 @@ async def monitor_once(
                     reason = "No active approved endpoints"
                 if reason:
                     raise ValueError(f"{reason} ({slug})")
+    else:
+        async with get_session() as session:
+            if not await session.scalar(
+                select(DeploymentEndpoint.id)
+                .join(Project)
+                .where(
+                    Project.approved,
+                    Project.enabled,
+                    DeploymentEndpoint.enabled,
+                    DeploymentEndpoint.approved,
+                )
+            ):
+                return {"status": "skipped", "reason": "empty_registry", "checked": 0}
     async with cycle(mode) as result:
         if "job_id" in result:
             import asyncio

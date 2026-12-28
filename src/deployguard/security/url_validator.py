@@ -33,6 +33,8 @@ def is_public_ip(ip_str: str) -> bool:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
         return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip in ipaddress.IPv6Network("64:ff9b::/96"):
+        ip = ipaddress.IPv4Address(ip.packed[-4:])
     return ip.is_global and not (
         ip.is_private
         or ip.is_loopback
