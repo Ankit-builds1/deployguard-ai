@@ -15,8 +15,8 @@ from deployguard.registry import options, stale
 
 
 async def export(format: str = "markdown") -> dict:
-    if format not in {"markdown", "csv", "json"}:
-        raise ValueError("Choose markdown, csv or json")
+    if format not in {"markdown", "csv", "json", "html"}:
+        raise ValueError("Choose markdown, csv, html or json")
     rows = []
     async with get_session() as session:
         retired = (await options(session))["retired"]
@@ -48,6 +48,9 @@ async def export(format: str = "markdown") -> dict:
                 state = "STALE"
             else:
                 state = h.classified_state
+            from deployguard.insights import score
+
+            points = score(h)
             rows.append(
                 dict(
                     project=p.slug,
@@ -59,6 +62,11 @@ async def export(format: str = "markdown") -> dict:
                     browser=(h.evidence.get("browser") or {}).get("marker", "") if h else "",
                 )
             )
+            if format == "html":
+                rows[-1].update(
+                    points=str(points["score"]) if points["score"] is not None else "—",
+                    coverage=str(points["coverage"]),
+                )
     now = datetime.now(UTC)
     root = get_settings().project_root / "reports"
     root.mkdir(parents=True, exist_ok=True)
@@ -67,7 +75,11 @@ async def export(format: str = "markdown") -> dict:
     )
     fields = ["project", "url", "state", "last_state", "http", "checked_utc", "browser"]
     with path.open("x", encoding="utf8", newline="") as f:
-        if format == "json":
+        if format == "html":
+            from deployguard.dashboard import render
+
+            f.write(render(rows, now))
+        elif format == "json":
             json.dump(rows, f, indent=2)
         elif format == "csv":
             writer = csv.writer(f)

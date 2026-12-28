@@ -31,7 +31,7 @@ async def exercise(client):
         from deployguard import __version__
 
         assert client.server_info.version == __version__
-        assert len(tools) == 54
+        assert len(tools) == 62 and "wake_my_apps" in tools
         assert {"discover_deployments", "discover_github_deployments"} <= tools
         assert {str(r.uri) for r in await client.list_resources()} == RESOURCES
         registry = json.loads((await client.read_resource("deployguard://registry"))[0].text)

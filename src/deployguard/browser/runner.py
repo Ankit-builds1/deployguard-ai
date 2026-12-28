@@ -36,6 +36,19 @@ def classify_page_text(text: str, has_visual: bool = False) -> str:
     return "ready" if body or has_visual else "blank"
 
 
+def anonymous_profile_missing(target: str, request_url: str, status: int, method: str) -> bool:
+    host = urlparse(target).hostname or ""
+    parsed = urlparse(request_url)
+    return (
+        status == 404
+        and method == "GET"
+        and host.endswith(".streamlit.app")
+        and parsed.hostname == host
+        and parsed.scheme == "https"
+        and parsed.path == "/api/v2/user/details"
+    )
+
+
 async def page_state(page: Any, seconds: float = 12.0) -> str:
     """Give client-rendered apps a bounded time to draw something visible."""
     state = "blank"
@@ -97,7 +110,7 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
     runtime_error = False
     seen = ""
     # These scenarios run unattended, so they keep evidence but never screenshots.
-    public_page = scenario_name in {"demo", "page_ready", "links"}
+    public_page = scenario_name in {"demo", "page_ready", "links", "lab_mobile", "lab_desktop"}
 
     try:
         from playwright.async_api import async_playwright
@@ -105,7 +118,9 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
         async with async_playwright() as p:
             browser = await p.chromium.launch(headless=True)
             context = await browser.new_context(
-                viewport={"width": 1280, "height": 800},
+                viewport={"width": 390, "height": 844}
+                if scenario_name == "lab_mobile"
+                else {"width": 1280, "height": 800},
                 service_workers="block",
                 accept_downloads=False,
             )
@@ -119,8 +134,13 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
                 await route.continue_()
 
             await context.route("**/*", guard)
+            lab = scenario_name in {"lab_mobile", "lab_desktop"}
+            if lab:
+                from deployguard.browser.measure import METRICS, OBSERVER
+
+                await context.add_init_script("(" + OBSERVER + ")()")
             page = await context.new_page()
-            failures = {"page_errors": 0, "api_errors": 0}
+            failures = {"page_errors": 0, "api_errors": 0, "anonymous_profile_404": 0}
 
             def page_error(_):
                 failures["page_errors"] += 1
@@ -146,7 +166,19 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
 
             page.on("pageerror", page_error)
             page.on("requestfailed", api_error)
-            page.on("response", lambda r: api_error(r.request) if r.status >= 400 else None)
+
+            def response_error(response):
+                if response.status < 400:
+                    return
+                request = response.request
+                if request.resource_type in {"xhr", "fetch"} and anonymous_profile_missing(
+                    url, request.url, response.status, request.method
+                ):
+                    failures["anonymous_profile_404"] += 1
+                else:
+                    api_error(request)
+
+            page.on("response", response_error)
             page.on(
                 "console",
                 lambda msg: (
@@ -158,7 +190,7 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
             for _attempt in range(3):
                 assets.clear()
                 dependencies.clear()
-                failures.update(page_errors=0, api_errors=0)
+                failures.update(page_errors=0, api_errors=0, anonymous_profile_404=0)
                 response = await page.goto(url, wait_until="domcontentloaded", timeout=25000)
                 await page.wait_for_timeout(1500)
                 if not assets or click_wake_if_sleeping:
@@ -235,6 +267,7 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
                         and urlparse(page.url).hostname == urlparse(url).hostname
                     )
             rendered_ok = rendered_ok and not sleep_detected
+            metrics = await page.evaluate(METRICS) if lab else None
             await context.close()
             await browser.close()
     except Exception as exc:
@@ -252,6 +285,7 @@ async def _smoke_test(url: str, scenario_name: str, click_wake_if_sleeping: bool
         "url": url,
         "scenario_name": scenario_name,
         **failures,
+        "metrics": metrics,
         "framework": framework,
         "asset_failures": assets,
         "dependencies": dependencies,

@@ -1,5 +1,13 @@
 # Changes
 
+## 0.5.0
+
+- Preview and run one batch of approved checks and verify permitted wake attempts.
+- Compare portfolio pages, inspect browser timings, review health scores and trace incidents on a timeline.
+- Watch for new deployments, deduplicate notifications and export a searchable offline HTML report.
+- Diagnose installation issues, back up profiles during upgrades and prepare local bug reports.
+
+
 ## 0.4.0
 
 - Retry failed assets, report dependency failures, detect Streamlit and Gradio by page content and verify running Spaces at their app hosts.

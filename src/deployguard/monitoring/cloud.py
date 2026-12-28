@@ -149,6 +149,10 @@ def _alert_lines(
     for ep, hc in rows:
         if hc.classified_state == "UNKNOWN":
             alerts[f"unknown:{ep.id}"] = f"UNKNOWN - #{ep.id} needs verification"
+        if hc.tls_days_remaining is not None and hc.tls_days_remaining <= 14:
+            alerts[f"tls:{ep.id}"] = f"TLS expires in {hc.tls_days_remaining} days - #{ep.id}"
+        if hc.total_response_ms and hc.total_response_ms > 5000:
+            alerts[f"slow:{ep.id}"] = f"Slow response ({hc.total_response_ms:.0f} ms) - #{ep.id}"
     if mode == "cloud" and not alerts:
         alerts["daily"] = f"Healthy deployments: {states['HEALTHY']} of {len(rows)}"
     if readiness:

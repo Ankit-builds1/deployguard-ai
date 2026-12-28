@@ -78,6 +78,25 @@ def sleeping_app(monkeypatch):
     return clicks
 
 
+async def test_wake_my_apps(registry, sleeping_app, monkeypatch):
+    from deployguard.mcp.server import wake_my_apps
+
+    assert (await wake_my_apps())["status"] == "preview"
+    assert (await wake_my_apps([SLUG, "missing"], True))["checked"] == 0
+    with pytest.raises(ValueError):
+        await wake_my_apps([], True)
+    for flag in ("dry_run", "kill_switch"):
+        monkeypatch.setattr(get_settings(), flag, True)
+        assert (await wake_my_apps([SLUG], True))["status"] == "blocked"
+        monkeypatch.setattr(get_settings(), flag, False)
+    assert not sleeping_app
+    done = await wake_my_apps([SLUG, "fixture-3"], True)
+    assert done["verified_wakes"] == 2 and done["states"] == {"HEALTHY": 2}
+    assert len(sleeping_app) == 2
+    repeat = await wake_my_apps([SLUG], True)
+    assert repeat["verified_wakes"] == 0 and len(sleeping_app) == 2
+
+
 async def test_operator_wake_uses_the_worker_path(registry, sleeping_app):
     first = await cloud.monitor_once(projects={SLUG})
     assert first["states"] == {"SLEEPING": 1} and not sleeping_app

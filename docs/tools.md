@@ -26,6 +26,14 @@ Each tool is available over stdio and authenticated loopback HTTP.
 | `check_broken_links` | Load a public page and check up to `limit` (max 50) of its links and assets. |
 | `run_browser_smoke_test` | Run a Playwright browser readiness smoke test on a public URL. |
 | `plan_recovery` | Create a policy-checked recovery plan for a project without executing changes. |
+| `get_health_scores` | Rank active endpoints and explain which criteria have evidence. |
+| `portfolio_doctor` | Inspect desktop and mobile viewports, links, images and contact indicators. Supply up to two more sites in comparison_urls to flag differing CGPA or social profiles for review. Set check_links=false to skip the outgoing link scan. Multiple profiles can be intentional. |
+| `test_website_performance` | Collect Chromium lab metrics for a public URL. |
+| `get_deployment_timeline` | Merge up to 200 check, incident and recovery events for a project. |
+| `deployment_watch` | Preview or configure provider scans. Call without arguments for pending candidates. |
+| `wakequill_doctor` | Check the database, Chromium launch, installed skill copies, worker heartbeat and presence of provider tokens. |
+| `generate_bug_report` | Preview and save a local comparison between one check and the expected state. |
+| `wake_my_apps` | Omit slugs for all active projects. Confirm once for a live check and permitted wakes. Requires live recovery enabled. |
 | `wake_project` | Wake a sleeping project where policy permits (requires confirm=True or dry_run=True). |
 | `recover_project` | Execute full policy-validated recovery workflow for a project. |
 | `verify_recovery` | Re-probe project endpoints to verify whether recovery succeeded. |
@@ -66,3 +74,12 @@ Use `get_scheduler_status` to check the connected server version. Both discovery
 In `manage_registry`, preview `repository` with a slug and repo or `edit` with one current URL in urls and its replacement in new_url. Use `confirm=true` only after reviewing the change. The old address is retired and its history stays accessible.
 
 For a client-rendered site pass `rendered=true` to `check_broken_links`. Review the unverified list separately from confirmed HTTP failures.
+
+## 0.5 behavior
+
+- `wake_my_apps` accepts slugs or project filters (priority and tag). It visits every active endpoint of each matching project once per cycle, with retries when needed. A tag on a project can cover several platforms. Dry run and the kill switch block this command. Only supported Streamlit apps and eligible free CPU Spaces get explicit wake attempts. Report ordinary startup separately from verified wake actions.
+- A score awards one point each for a healthy state, HTTP success, valid TLS, transfer time up to three seconds, browser rendering and no detected browser runtime failures. The displayed percentage divides by six. Coverage shows how many criteria were observed. Missing evidence earns no points. Stale or inconclusive checks have no score. Scores cannot prove that a feature works.
+- Browser measurements are snapshots. FCP, LCP, observed transfer bytes, resource count and cumulative layout movement can be incomplete. CLS covers only the observed lab window. Portfolio indicators cannot prove ownership, resume accuracy or contact deliverability. Compare observed profiles against user-supplied references. Browser and link visits may wake apps.
+- Start `wakequill watch` after confirming `deployment_watch` with providers and an interval of 1–720 hours. Private GitHub access requires explicit opt-in. Pass an empty provider list and confirm to disable. Reconfiguration resets candidate history. New URLs remain unverified. Provider removals are never inferred from incomplete scans.
+- `watch --notify` uses the configured Telegram, email or webhook channels. The worker adds warnings about certificates expiring within 14 days, HTTP transfers above five seconds, and new candidate counts. Existing cooldowns and quiet hours apply.
+- Use `export_audit(format="html")` to filter saved observations offline. Keep this file private. Bug reports omit the deployment address, page content and raw logs.

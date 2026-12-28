@@ -164,9 +164,14 @@ def watch(notify: bool = False, recover: bool = False):
             try:
                 while True:
                     try:
+                        from deployguard.monitoring.changes import track
+
                         result = await tick(notify, recover)
                         if result.get("status") != "idle":
                             emit(result)
+                        discovery = await track(poll=True, notify=notify)
+                        if discovery:
+                            emit({"discovery": discovery})
                     except Exception as exc:
                         typer.echo(
                             f"Cycle failed ({type(exc).__name__}). Retrying in 60s.", err=True
@@ -255,8 +260,92 @@ def setup(claude: bool = False, skip_browser: bool = False):
 
 
 @app.command()
+def doctor():
+    """Check local database, browser, skills, worker and provider settings."""
+    from deployguard.insights import doctor as inspect
+
+    emit(run(inspect))
+
+
+@app.command()
+def upgrade(claude: bool = False):
+    """Back up SQLite and refresh the skill from the currently running package."""
+    init_db()
+    root = get_settings().project_root
+    backup(root / datetime.now(UTC).strftime("pre-upgrade-%Y%m%d-%H%M%S-%f.db"))
+    install_skill(Path.home() / (".claude" if claude else ".agents") / "skills", upgrade=True)
+    typer.echo("Restart the client. Update any pinned MCP package version separately.")
+
+
+@app.command()
+def restore(
+    source: Path = typer.Argument(exists=True, dir_okay=False), destination: Path = typer.Argument()
+):
+    """Restore a trusted SQLite backup into a NEW profile. Never overwrite live data."""
+    import os
+
+    if destination.exists():
+        raise typer.BadParameter("Choose a new profile directory")
+    with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as original:
+        if original.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+            raise typer.BadParameter("Invalid SQLite backup")
+        tables = {
+            r[0] for r in original.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        if not {"projects", "deployment_endpoints", "health_checks", "alembic_version"} <= tables:
+            raise typer.BadParameter("Expected a WakeQuill database")
+        destination.mkdir(mode=0o700, parents=True)
+        data = destination / "data"
+        data.mkdir()
+        with closing(sqlite3.connect(data / "deployguard.db")) as target:
+            original.backup(target)
+            if "profile_options" in tables:
+                target.execute("DELETE FROM profile_options WHERE key='discovery'")
+                target.commit()
+    from deployguard.database.session import get_engine, init_db
+    from deployguard.registry import snapshot
+
+    async def prepare():
+        engine = get_engine(get_settings().active_database_url)
+        try:
+            await init_db(engine)
+            async with get_session(engine) as session:
+                await snapshot(session)
+        finally:
+            await engine.dispose()
+
+    previous = os.environ.get("DEPLOYGUARD_HOME")
+    try:
+        os.environ["DEPLOYGUARD_HOME"] = str(destination.resolve())
+        get_settings.cache_clear()
+        asyncio.run(prepare())
+    finally:
+        if previous is None:
+            os.environ.pop("DEPLOYGUARD_HOME", None)
+        else:
+            os.environ["DEPLOYGUARD_HOME"] = previous
+        get_settings.cache_clear()
+    typer.echo(f"Restored database in {destination}. Review schedules and restore credentials.")
+
+
+@app.command()
+def uninstall(claude: bool = False, confirm: bool = False):
+    """Move only the WakeQuill skill out of the client. Keep registry and MCP settings."""
+    parent = Path.home() / (".claude" if claude else ".agents")
+    skill = parent / "skills/wakequill"
+    if skill.is_symlink() or not (skill / "SKILL.md").is_file():
+        raise typer.BadParameter("No regular WakeQuill skill found")
+    if not confirm:
+        typer.echo(f"Would archive {skill}. Add --confirm to proceed.")
+        return
+    archive = parent / datetime.now(UTC).strftime("wakequill-uninstalled-%Y%m%d-%H%M%S-%f")
+    skill.rename(archive)
+    typer.echo(str(archive))
+
+
+@app.command()
 def report(format: str = "markdown"):
-    """Export saved evidence as markdown, json or csv."""
+    """Export saved evidence as markdown, html, json or csv."""
     from deployguard.audit import export
 
     emit(run(lambda: export(format)))

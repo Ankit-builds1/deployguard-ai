@@ -529,6 +529,7 @@ def _browser_verdict(
             if key in result
         },
         "api_errors": result.get("api_errors", 0),
+        "anonymous_profile_404": result.get("anonymous_profile_404", 0),
         "page_errors": result.get("page_errors", 0),
         "marker": marker,
         "duration_ms": result.get("duration_ms"),

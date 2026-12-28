@@ -470,6 +470,70 @@ async def plan_recovery(slug: str) -> dict[str, Any]:
 
 
 @mcp.tool(annotations=WRITES)
+async def wake_my_apps(
+    slugs: list[str] | None = None,
+    confirm: bool = False,
+    priority: str | None = None,
+    tag: str | None = None,
+) -> dict[str, Any]:
+    """Check active approved projects once, wake eligible sleepers and verify recovery.
+    Use slugs, project priority or tag. Omit filters for all.
+    Preview does not visit sites. Live checks may wake sleeping hosts.
+    """
+    await _ensure_ready()
+    if slugs is not None and (not slugs or not all(s.strip() for s in slugs)):
+        raise ValueError("Select project slugs or omit slugs for all active projects")
+    stmt = (
+        select(Project.slug, DeploymentEndpoint.url)
+        .join(DeploymentEndpoint)
+        .where(
+            Project.enabled,
+            Project.approved,
+            DeploymentEndpoint.enabled,
+            DeploymentEndpoint.approved,
+        )
+    )
+    if priority is not None:
+        stmt = stmt.where(Project.priority == priority)
+    if tag is not None:
+        async with get_session() as session:
+            tagged = [p.slug for p in await session.scalars(select(Project)) if tag in p.tags]
+        stmt = stmt.where(Project.slug.in_(tagged))
+    if slugs is not None:
+        stmt = stmt.where(Project.slug.in_(slugs))
+    async with get_session() as session:
+        rows = (await session.execute(stmt.order_by(Project.slug, DeploymentEndpoint.url))).all()
+    selected = {slug for slug, url in rows}
+    if slugs is not None and selected != set(slugs):
+        return {"status": "blocked", "reason": "inactive_or_unknown_selection", "checked": 0}
+    if not selected:
+        return {"status": "skipped", "reason": "no_active_projects", "checked": 0}
+    cfg = get_settings()
+    reason = (
+        "kill_switch_enabled" if cfg.kill_switch else "dry_run_enabled" if cfg.dry_run else None
+    )
+    if not confirm or reason:
+        return {
+            "status": "blocked" if reason else "preview",
+            "reason": reason,
+            "checked": 0,
+            "targets": [{"slug": s, "url": u} for s, u in rows],
+        }
+    result = await monitor_once(projects=selected, recover=True)
+    if "endpoints" not in result:
+        return result
+    actions = result["wake_results"]
+    return {
+        "status": "completed",
+        "checked": result["checked"],
+        "states": result["states"],
+        "wake_results": actions,
+        "endpoints": result["endpoints"],
+        "verified_wakes": sum(v == "recovered" for v in actions.values()),
+    }
+
+
+@mcp.tool(annotations=WRITES)
 async def wake_project(slug: str, dry_run: bool = False, confirm: bool = False) -> dict[str, Any]:
     """Wake a sleeping project where policy permits (requires confirm=True or dry_run=True)."""
     if not confirm and not dry_run:
@@ -1085,11 +1149,82 @@ async def verify_page_content(
 
 @mcp.tool(annotations=WRITES)
 async def export_audit(format: str = "markdown") -> dict:
-    """Save local markdown, csv or json from recorded checks without visiting sites."""
+    """Save local markdown, html, csv or json from recorded checks without visiting sites."""
     from deployguard.audit import export
 
     await _ensure_ready()
     return await export(format)
+
+
+@mcp.tool(annotations=READS)
+async def get_health_scores() -> list[dict]:
+    """Rank active endpoints by verified points. Check coverage before comparing."""
+    from deployguard.insights import profile_scores
+
+    await _ensure_ready()
+    return await profile_scores()
+
+
+@mcp.tool(annotations=READS)
+async def get_deployment_timeline(slug: str, limit: int = 50) -> list[dict]:
+    """Show recent checks, incident openings, resolutions and wake attempts in UTC."""
+    from deployguard.insights import timeline
+
+    await _ensure_ready()
+    return await timeline(slug, limit)
+
+
+@mcp.tool(annotations=WRITES)
+async def generate_bug_report(check_id: int, expected: str, confirm: bool = False) -> dict:
+    """Preview a local discrepancy report without URLs or raw logs. Confirm to save."""
+    from deployguard.insights import bug_report
+
+    await _ensure_ready()
+    return await bug_report(check_id, expected, confirm)
+
+
+@mcp.tool(annotations=READS)
+async def wakequill_doctor() -> dict:
+    """Inspect the current process, database, worker, skill copies and Chromium."""
+    from deployguard.insights import doctor
+
+    await _ensure_ready()
+    return await doctor()
+
+
+@mcp.tool(annotations=READS)
+async def test_website_performance(url: str) -> dict:
+    """Visit a public site for Chromium lab measurements. A visit may wake the app."""
+    from deployguard.browser.measure import measure
+
+    return await measure(url)
+
+
+@mcp.tool(annotations=READS)
+async def portfolio_doctor(
+    url: str, comparison_urls: list[str] | None = None, check_links: bool = True
+) -> dict:
+    """Compare up to three sites on desktop and mobile. Set check_links=false to skip links."""
+    from deployguard.browser.measure import portfolio_report
+
+    return await portfolio_report(url, comparison_urls, check_links)
+
+
+@mcp.tool(annotations=WRITES)
+async def deployment_watch(
+    providers: list[str] | None = None,
+    username: str | None = None,
+    include_private: bool = False,
+    hours: int = 24,
+    confirm: bool = False,
+) -> dict:
+    """Read candidates. Pass providers to preview scheduling, [] to disable.
+    Confirm resets seen candidates. Requires wakequill watch. Never registers sites.
+    """
+    from deployguard.monitoring.changes import track
+
+    await _ensure_ready()
+    return await track(providers, username, include_private, hours, confirm)
 
 
 def http_auth(host: str, token: str | None) -> StaticTokenVerifier:

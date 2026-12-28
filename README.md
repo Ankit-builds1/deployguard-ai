@@ -1,7 +1,7 @@
 <h1 align="center">✦&nbsp; WakeQuill</h1>
 
 <p align="center"><strong>Deployment health checks for MCP clients</strong><br>
-54 tools &nbsp;·&nbsp; 4 resources &nbsp;·&nbsp; 1 companion skill &nbsp;·&nbsp; Python 3.12</p>
+62 tools &nbsp;·&nbsp; 4 resources &nbsp;·&nbsp; 1 companion skill &nbsp;·&nbsp; Python 3.12</p>
 
 <p align="center">
 <a href="https://pypi.org/project/wakequill/">PyPI</a> &nbsp; / &nbsp;
@@ -19,6 +19,28 @@
 
 WakeQuill lets your assistant check public deployments from your own computer. It records observations in SQLite, runs browser checks in Chromium and keeps a history of incidents and recovery attempts. Start with one public HTTPS link. No hosted server, cloud database or AI key is required.
 
+## What you can do in 0.5.0
+
+| Ask your assistant | What happens |
+| --- | --- |
+| Wake up my apps once | Preview active approved projects, then visit them and verify eligible wake attempts if live recovery is enabled. |
+| Rank my endpoints and show coverage | Read recent evidence without visiting sites. |
+| Inspect my portfolio on desktop and mobile | Check browser metrics, social and resume links, image failures and navigation. |
+| Show the timeline for my project | Combine check results, incidents and recovery attempts in UTC. |
+| Watch for new deployments | Preview the provider selection. Once confirmed, the local worker queues candidates for review. |
+| Export an HTML report | Write a searchable offline snapshot under the profile reports directory. |
+| Report an incorrect verdict | Preview a local JSON discrepancy record. No automatic issue submission. |
+
+Read [the tool reference](https://github.com/Ankit-builds1/wakequill/blob/main/docs/tools.md) for limits. For local diagnostics, use `uvx --python 3.12 wakequill@0.5.0 doctor`. With the worker stopped, `uvx --python 3.12 wakequill@0.5.0 upgrade --claude` backs up SQLite and installs the skill bundled with this build. It does not update a pinned client configuration. Use `restore BACKUP NEW_DIRECTORY` only with a trusted database snapshot. Review schedules before activating the restored profile. Discovery watches are cleared. Credentials and other configuration files must be restored separately. The `uninstall --claude --confirm` command archives the skill only.
+
+### Wake up my apps
+
+> Preview all my approved apps. Wake them once and tell me which ones were already running, which woke successfully and which still need attention.
+
+Live recovery is off by default. To opt in, add `"env": {"DEPLOYGUARD_DRY_RUN": "false"}` to the WakeQuill server entry in your MCP client and restart it. This enables live actions for that server, so review existing schedules first. The kill switch still takes precedence. Leave dry run enabled for previews. A normal health check can itself start an idle host.
+
+WakeQuill can click the Streamlit wake button or visit an eligible public free CPU Space. It checks the result before counting a recovery. A runtime crash may need a code fix. For anonymous Streamlit visits, a 404 from the same host's GET `/api/v2/user/details` is recorded separately. Check authenticated workflows independently.
+
 ## Quick start
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/). Run these commands from any directory. `uvx` fetches [WakeQuill from PyPI](https://pypi.org/project/wakequill/) and manages the Python environment for you.
@@ -28,7 +50,7 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/). Run these
 With the Claude Code CLI on your PATH, run this once.
 
 ```sh
-uvx --python 3.12 wakequill@0.4.0 setup --claude
+uvx --python 3.12 wakequill@0.5.0 setup --claude
 ```
 
 Setup creates your local profile, downloads Chromium, installs the skill in `~/.claude/skills/wakequill` and registers a user-level MCP server. Restart Claude Code and check `/mcp`. A fresh profile has no projects. Replace the example below with a public URL you control.
@@ -38,14 +60,14 @@ Setup creates your local profile, downloads Chromium, installs the skill in `~/.
 ### Claude Desktop, Codex and other clients
 
 ```sh
-uvx --python 3.12 wakequill@0.4.0 setup
+uvx --python 3.12 wakequill@0.5.0 setup
 ```
 
 This installs the skill in `~/.agents/skills/wakequill` and prints the MCP configuration. Merge it into your [client settings](#connect-your-mcp-client). Clients that do not load local skills can use the MCP tools directly. Use `--skip-browser` if Chromium is already installed for this Playwright version. Linux may require additional browser libraries.
 
-### Upgrade from 0.2 or 0.3
+### Upgrade from 0.2, 0.3 or 0.4
 
-Back up your profile and stop any running worker. For an existing unpinned uvx entry, run `uvx --refresh-package wakequill --python 3.12 wakequill status` and restart the client. Change pinned entries to `wakequill@0.4.0`. The profile upgrades on first use. Setup preserves existing skills. To refresh the Claude Code skill, run `uvx --python 3.12 wakequill@0.4.0 install-skill ~/.claude/skills --upgrade`. The installer backs up the old skill outside the skills directory. Run `uvx --python 3.12 wakequill@0.4.0 --version` and compare it with `get_scheduler_status` in the restarted client.
+Back up your profile and stop any running worker. For an existing unpinned uvx entry, run `uvx --refresh-package wakequill --python 3.12 wakequill status` and restart the client. Change pinned entries to `wakequill@0.5.0`. The profile upgrades on first use. Setup preserves existing skills. To refresh the Claude Code skill, run `uvx --python 3.12 wakequill@0.5.0 install-skill ~/.claude/skills --upgrade`. The installer backs up the old skill outside the skills directory. Run `uvx --python 3.12 wakequill@0.5.0 --version` and compare it with `get_scheduler_status` in the restarted client.
 
 ### Audit a portfolio
 
@@ -130,7 +152,7 @@ Restart the client and try **$wakequill list my apps and explain the latest chec
 
 ## Upgrading from DeployGuard AI
 
-WakeQuill preserves the existing `~/.deployguard` profile, `DEPLOYGUARD_*` settings and legacy command aliases. Replace the previous client entry to avoid starting two copies. The package exposes 54 tools, four resources and one demo prompt.
+WakeQuill preserves the existing `~/.deployguard` profile, `DEPLOYGUARD_*` settings and legacy command aliases. Replace the previous client entry to avoid starting two copies. The package exposes 62 tools, four resources and one demo prompt.
 
 ## How a check works
 
